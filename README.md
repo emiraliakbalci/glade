@@ -6,7 +6,9 @@ A living pixel-art forest clearing behind your desktop icons.
 
 Glade replaces your desktop picture with a small forest that lives by your clock. The sun rises and sets, the moon has its real shape, leaves turn and fall, and snow builds up in winter. The grass bends away from your mouse, and on summer nights there are fireflies.
 
-**Early version.** Animals, weather and little god powers are planned. See [the plan](docs/PLAN.md).
+Rabbits, deer and birds come and go. They are shy: move slowly or hold still, and they learn to trust you. Butterflies, bees, dragonflies, ladybugs and snails live here in the warm months.
+
+**Early version.** More animals, weather and little god powers are planned. See [the plan](docs/PLAN.md).
 
 ## Try it
 
@@ -22,7 +24,7 @@ Glade puts a small pine tree next to the clock. Click it to choose a time of day
 | --- | --- |
 | `glade` | Starts the forest |
 | `glade --quit` | Closes the running forest |
-| `glade --snapshot picture.bmp date=2027-10-15 hour=18` | Saves one picture without touching the desktop |
+| `glade --snapshot picture.bmp date=2027-10-15 hour=18 seed=3` | Saves one picture without touching the desktop |
 
 ## Good to know
 

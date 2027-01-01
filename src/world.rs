@@ -1,6 +1,8 @@
 //! The forest: what is in it, how it moves and how it is drawn.
 
+use crate::animals::{Hand, Life, Mood, Perch, Place};
 use crate::art::{CLEAR, Canvas, Ramp, dither, hash, lighter, noise};
+use crate::bugs::{Air, Bugs};
 use crate::clock::{Day, Season};
 use crate::night::{Fireflies, Shine, Sky};
 use crate::trees::{Tree, oak, pine};
@@ -64,6 +66,11 @@ pub struct World {
     falling: Vec<Falling>,
     fallen: i32,
     fireflies: Fireflies,
+    place: Place,
+    flowers: Vec<(f32, f32)>,
+    hand: Hand,
+    life: Life,
+    bugs: Bugs,
     pond: Pond,
     lighter: Vec<u8>,
     frame: Canvas,
@@ -199,6 +206,12 @@ impl World {
         draw_hill(&mut front, at, FRONT, &season);
 
         let blades = grow_grass(at, pond, &ground, &season);
+        let flowers = blades
+            .iter()
+            .filter(|b| b.flower.is_some())
+            .map(|b| (b.x as f32, (b.y - b.height) as f32))
+            .collect();
+        let place = find_places(at, pond, &trees[behind..], &season);
         let mut order: Vec<_> = (behind..trees.len())
             .map(|i| (trees[i].y, Standing::Tree(i)))
             .chain((0..blades.len()).map(|i| (blades[i].y, Standing::Blade(i))))
@@ -248,9 +261,46 @@ impl World {
             falling,
             fallen: 0,
             fireflies: Fireflies::new(w, at.y(520.0), at.y(670.0)),
+            place,
+            flowers,
+            hand: Hand::default(),
+            life: Life::empty(),
+            bugs: Bugs::empty(),
             pond,
             lighter: lighter(),
             frame: Canvas::new(w, h),
+        }
+    }
+
+    /// Lets the animals and bugs in. The same seed gives the same visitors.
+    pub fn wake(&mut self, seed: i32) {
+        // A tiny picture has no room for them.
+        if self.w < 120 || self.h < 90 {
+            return;
+        }
+        self.life = Life::new(seed, &self.place, self.mood());
+        self.bugs = Bugs::new(seed, &self.place);
+    }
+
+    fn mood(&self) -> Mood {
+        Mood {
+            dark: self.day.darkness(self.hour),
+            snow: self.season.snow,
+        }
+    }
+
+    fn air(&self) -> Air {
+        let early = self.hour < self.day.noon();
+        let since = self.day.daylight(self.hour);
+        Air {
+            flowers: self.season.flowers,
+            warm: self.season.warm,
+            light: 1.0 - self.day.darkness(self.hour),
+            morning: if early && (-0.5..3.5).contains(&since) {
+                1.0
+            } else {
+                0.0
+            },
         }
     }
 
@@ -264,6 +314,9 @@ impl World {
         next.time = self.time;
         std::mem::swap(&mut next.clouds, &mut self.clouds);
         std::mem::swap(&mut next.sky, &mut self.sky);
+        std::mem::swap(&mut next.hand, &mut self.hand);
+        std::mem::swap(&mut next.life, &mut self.life);
+        std::mem::swap(&mut next.bugs, &mut self.bugs);
         *self = next;
     }
 
@@ -279,6 +332,11 @@ impl World {
         self.time += dt;
         self.sky.update(dt);
         self.fireflies.update(dt, self.time, mouse);
+        self.hand.update(dt, mouse);
+        let mood = self.mood();
+        self.life.update(dt, &self.place, mood, &self.hand);
+        self.bugs
+            .update(dt, self.time, &self.place, &self.flowers, &self.hand);
         self.drop_leaves(dt);
         for cloud in &mut self.clouds {
             cloud.x += cloud.speed * dt;
@@ -346,23 +404,37 @@ impl World {
         for cloud in &self.clouds {
             f.stamp(&cloud.sprite, cloud.x as i32, cloud.y);
         }
+        self.life.draw_flock(&mut f, self.time);
         f.stamp(&self.hills, 0, 0);
         for tree in &self.trees[..self.behind] {
             self.draw_tree(&mut f, tree);
         }
         f.stamp(&self.ground, 0, 0);
         self.draw_water(&mut f, &shine);
+        self.life.draw_tracks(&mut f);
 
         let mut front_drawn = false;
         let front_line = self.h_front();
+        let mood = self.mood();
+        let mut animals = self.life.order().into_iter().peekable();
         for (y, thing) in &self.order {
+            while let Some((_, i)) = animals.next_if(|(feet, _)| feet < y) {
+                self.life
+                    .draw_animal(&mut f, i, mood, |x| wind(x, self.time));
+            }
             if !front_drawn && *y >= front_line {
                 f.stamp(&self.front, 0, 0);
                 front_drawn = true;
             }
             match *thing {
                 Standing::Tree(i) => self.draw_tree(&mut f, &self.trees[i]),
-                Standing::Blade(i) => draw_blade(&mut f, &self.blades[i]),
+                Standing::Blade(i) => {
+                    // Animals press down the grass right in front of them.
+                    let b = &self.blades[i];
+                    if b.ramp != Ramp::Meadow || !self.life.presses(b.x, b.y) {
+                        draw_blade(&mut f, b);
+                    }
+                }
             }
         }
         if !front_drawn {
@@ -377,6 +449,9 @@ impl World {
         }
         let out = self.season.warm * self.day.darkness(self.hour);
         self.fireflies.draw(&mut f, self.time, out);
+        let air = self.air();
+        self.bugs.draw(&mut f, self.time, air, &self.hand);
+        self.life.draw_hearts(&mut f);
         self.frame = f;
         &self.frame
     }
@@ -464,6 +539,34 @@ fn wind(x: f32, t: f32) -> f32 {
 fn spread(i: i32, count: i32, w: i32, salt: i32) -> i32 {
     let step = w as f32 / count as f32;
     ((i as f32 + 0.5 + (hash(i, salt) - 0.5) * 0.7) * step) as i32
+}
+
+/// Where animals can walk, drink, sleep and sit.
+fn find_places(at: Layout, pond: Pond, trees: &[Tree], season: &Season) -> Place {
+    let line = |hill: Hill| (0..at.w).map(move |x| at.ridge(hill, x));
+    let top = line(MEADOW).fold(0.0, f32::max) + 5.0;
+    let bottom = line(FRONT).fold(f32::INFINITY, f32::min) - 1.0;
+    let leafy = season.bare < 0.3;
+    Place {
+        w: at.w as f32,
+        top,
+        bottom: bottom.max(top + 1.0),
+        pond: (pond.x, pond.y, pond.rx, pond.ry),
+        beds: [(430.0, 594.0), (215.0, 604.0), (275.0, 622.0)]
+            .map(|(x, y)| (at.x(x), at.y(y)))
+            .to_vec(),
+        perches: trees
+            .iter()
+            .filter(|t| t.autumn.is_none() || leafy)
+            .map(|t| Perch {
+                x: t.x as f32,
+                y: t.y as f32 + 1.0,
+                height: t.height - 2.0,
+                sway: t.sway,
+            })
+            .collect(),
+        horizon: at.y(385.0),
+    }
 }
 
 fn draw_sky(at: Layout, w: i32, h: i32) -> Canvas {
@@ -679,6 +782,7 @@ mod tests {
     fn every_pixel_is_painted_on_any_screen() {
         for (w, h, covered) in [(320, 180, 7), (430, 180, 0), (180, 320, 8), (16, 16, 20)] {
             let mut world = World::new(w, h, covered, SUMMER);
+            world.wake(1);
             run(&mut world, 1.0, Some((w as f32 / 2.0, h as f32 - 15.0)));
             let frame = world.draw();
             assert_eq!(frame.px.len(), (w * h) as usize);
@@ -691,6 +795,7 @@ mod tests {
         for of_year in (1..=366).step_by(13) {
             let moon = of_year as f32 / 367.0;
             let mut world = World::new(200, 120, 5, Day { of_year, moon });
+            world.wake(of_year);
             for hour in 0..24 {
                 world.hour = hour as f32 + 0.5;
                 run(&mut world, 0.3, None);
@@ -744,6 +849,7 @@ mod tests {
     #[test]
     fn the_world_moves_and_stays_steady_for_hours() {
         let mut world = World::new(320, 180, 7, SUMMER);
+        world.wake(5);
         let first = world.draw().px.clone();
         run(&mut world, 2.0, None);
         assert_ne!(first, world.draw().px);

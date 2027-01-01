@@ -38,9 +38,18 @@ pub enum Ramp {
     Star,
     Moon,
     Firefly,
+    Deer,
+    Rabbit,
+    WhiteRabbit,
+    BlueBird,
+    Robin,
+    Detail,
+    Wing,
+    Dragonfly,
+    Snail,
 }
 
-const RAMPS: [&[u32]; 29] = [
+const RAMPS: [&[u32]; 38] = [
     &[0x4f9fd0, 0x6db8dc, 0x90cde4, 0xb4dfe6, 0xd8eee0, 0xf2f3d6],
     &[0xcfe8dc, 0xf7ecb0],
     &[0xffd75e],
@@ -70,6 +79,16 @@ const RAMPS: [&[u32]; 29] = [
     &[0x7fa3cf, 0xbdd3ea, 0xffffff],
     &[0xcfccb4, 0xf4f1d8],
     &[0x9c9a3c, 0xfff3a0],
+    &[0x4b2c20, 0x8a4f2c, 0xb8703a, 0xd8954f, 0xf6e3c0],
+    &[0x85634a, 0xa98462, 0xc09b76, 0xdcc3a2, 0xf8f1e4],
+    &[0x9fabc0, 0xcdd6e4, 0xe0e6ef, 0xf8fafc, 0xffffff],
+    &[0x24508a, 0x2b5b96, 0x3f7fc4, 0xf2b184],
+    &[0x5c3f2c, 0x6a4a33, 0x8f6a4a, 0xe0603a],
+    // Eye, pink, beak, heart, ladybug.
+    &[0x2a1a18, 0xe9a7a0, 0xf0b83a, 0xe2556b, 0xd0342c],
+    &[0xf2a63a, 0xfbf7ea, 0x6fa8ec, 0xf3c33a],
+    &[0x1f6f72, 0x2f9c9a, 0xdff4f4],
+    &[0x8a5a34, 0xc08a54, 0xd9c6a0],
 ];
 
 /// Index of the first colour of each ramp.
@@ -89,6 +108,11 @@ impl Ramp {
         let len = RAMPS[self as usize].len();
         let step = (light * len as f32).floor().clamp(0.0, len as f32 - 1.0);
         START[self as usize] + step as u8
+    }
+
+    /// The colour with this number, counted from the darkest.
+    pub fn nth(self, i: usize) -> u8 {
+        self.range().nth(i).expect("no such colour") as u8
     }
 
     /// The place of this ramp's colours in the palette.
@@ -138,6 +162,28 @@ pub fn noise(x: f32, y: f32) -> f32 {
         mix(hash(ix, iy + 1), hash(ix + 1, iy + 1), u),
         v,
     )
+}
+
+/// A row of random numbers. The same seed gives the same row.
+pub struct Dice {
+    seed: i32,
+    count: i32,
+}
+
+impl Dice {
+    pub fn new(seed: i32) -> Self {
+        Self { seed, count: 0 }
+    }
+
+    /// A number from `a` to `b`.
+    pub fn roll(&mut self, a: f32, b: f32) -> f32 {
+        self.count = self.count.wrapping_add(1);
+        a + (b - a) * hash(self.count, self.seed)
+    }
+
+    pub fn chance(&mut self, part: f32) -> bool {
+        self.roll(0.0, 1.0) < part
+    }
 }
 
 /// Ordered dither value from -0.5 to 0.5.

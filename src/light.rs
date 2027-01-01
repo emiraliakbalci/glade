@@ -14,6 +14,8 @@ struct Look {
     grey: f32,
     lift: [f32; 3],
     cloud: f32,
+    /// Extra light on animals, so that they can be found in the dark.
+    fur: f32,
     /// The same as `tint`, for white things: snow, ice and petals.
     white: [f32; 3],
 }
@@ -27,6 +29,7 @@ const DAY: Look = Look {
     grey: 0.0,
     lift: [0.0, 0.0, 0.0],
     cloud: 1.0,
+    fur: 1.0,
     white: [1.0, 1.0, 1.0],
 };
 
@@ -39,6 +42,7 @@ const DAWN: Look = Look {
     grey: 0.12,
     lift: [6.0, 4.0, 8.0],
     cloud: 1.0,
+    fur: 1.0,
     white: [0.94, 0.86, 0.90],
 };
 
@@ -51,6 +55,7 @@ const DUSK: Look = Look {
     grey: 0.1,
     lift: [6.0, 0.0, 10.0],
     cloud: 1.0,
+    fur: 1.0,
     white: [0.92, 0.72, 0.74],
 };
 
@@ -63,6 +68,7 @@ const NIGHT: Look = Look {
     grey: 0.35,
     lift: [4.0, 10.0, 26.0],
     cloud: 0.55,
+    fur: 1.25,
     white: [0.44, 0.55, 0.66],
 };
 
@@ -107,6 +113,7 @@ fn blend(a: &Look, b: &Look, t: f32) -> Look {
         grey: num(a.grey, b.grey),
         lift: std::array::from_fn(|i| num(a.lift[i], b.lift[i])),
         cloud: num(a.cloud, b.cloud),
+        fur: num(a.fur, b.fur),
         white: std::array::from_fn(|i| num(a.white[i], b.white[i])),
     }
 }
@@ -135,10 +142,20 @@ pub fn palette(day: &Day, hour: f32) -> Vec<u32> {
         }
         let v = split(*c);
         let grey = v[0] * 0.3 + v[1] * 0.59 + v[2] * 0.11;
-        let white = [Ramp::Snow, Ramp::Ice, Ramp::Petal];
+        let white = [Ramp::Snow, Ramp::Ice, Ramp::Petal, Ramp::WhiteRabbit];
         let white = white.iter().any(|r| r.has(i as u8));
-        let tint = if white { look.white } else { look.tint };
-        let dim = if Ramp::Cloud.has(i as u8) {
+        let fur = [
+            Ramp::Deer,
+            Ramp::Rabbit,
+            Ramp::WhiteRabbit,
+            Ramp::BlueBird,
+            Ramp::Robin,
+        ];
+        let fur = fur.iter().any(|r| r.has(i as u8));
+        let tint = if white || fur { look.white } else { look.tint };
+        let dim = if fur {
+            look.fur
+        } else if Ramp::Cloud.has(i as u8) {
             look.cloud
         } else {
             1.0

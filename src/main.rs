@@ -1,12 +1,15 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 //! Glade: a living pixel-art forest clearing behind your desktop icons.
 
+mod animals;
 mod art;
+mod bugs;
 mod clock;
 #[cfg(windows)]
 mod desktop;
 mod light;
 mod night;
+mod sprites;
 mod trees;
 mod world;
 
@@ -36,7 +39,7 @@ fn main() {
         ["--always"] => run(true),
         _ => {
             eprintln!("Use: glade [--always | --quit | --snapshot FILE.bmp [OPTION=VALUE]...]");
-            eprintln!("Options: date=2027-06-21 hour=22.5 seconds=5 mouse=160,150");
+            eprintln!("Options: date=2027-06-21 hour=22.5 seconds=5 mouse=160,150 seed=1");
             2
         }
     };
@@ -46,6 +49,7 @@ fn main() {
 /// Saves one picture of the world to a file, for checking and for the README.
 fn snapshot(path: &str, options: &[&str]) -> i32 {
     let (mut seconds, mut hour, mut date, mut mouse) = (5.0, 12.5, (2027, 6, 21), None);
+    let mut seed = 1;
     for option in options {
         let (name, value) = option.split_once('=').unwrap_or((option, ""));
         let sign = if name == "date" { '-' } else { ',' };
@@ -54,6 +58,7 @@ fn snapshot(path: &str, options: &[&str]) -> i32 {
             ("seconds", Some([v])) => seconds = *v,
             ("hour", Some([v])) => hour = v.rem_euclid(24.0),
             ("mouse", Some([x, y])) => mouse = Some((*x, *y)),
+            ("seed", Some([v])) => seed = *v as i32,
             ("date", Some([y, m, d])) if (1.0..=12.0).contains(m) => {
                 date = (*y as i32, *m as i32, *d as i32);
             }
@@ -67,6 +72,7 @@ fn snapshot(path: &str, options: &[&str]) -> i32 {
     let day = Day::from_date(date.0, date.1, date.2);
     let mut world = World::new(w, h, 60 / scale, day);
     world.hour = hour;
+    world.wake(seed);
     for _ in 0..(seconds * 30.0) as i32 {
         world.update(1.0 / 30.0, mouse);
     }
@@ -172,6 +178,8 @@ fn run(always: bool) -> i32 {
         let day = Day::from_date(y, m, d);
         let mut world = World::new(w, h, (screen.covered + scale - 1) / scale, day);
         world.hour = wanted_hour(&day, clock);
+        world.wake(d * 100_000 + (clock * 3600.0) as i32);
+        let mut last_mouse = None;
         let mut palette = world.palette();
         let mut palette_hour = world.hour;
         let mut shown_day = day.of_year;
@@ -217,7 +225,12 @@ fn run(always: bool) -> i32 {
                     palette_hour = world.hour;
                 }
                 let dt = passed / 2.0;
-                world.update(dt, mouse);
+                let middle = match (last_mouse, mouse) {
+                    (Some((ax, ay)), Some((bx, by))) => Some(((ax + bx) / 2.0, (ay + by) / 2.0)),
+                    _ => mouse,
+                };
+                last_mouse = mouse;
+                world.update(dt, middle);
                 world.update(dt, mouse);
                 let frame = world.draw();
                 colours.clear();

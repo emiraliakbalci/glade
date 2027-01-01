@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Animal sketches</title>
+<style>
+body{margin:0;background:#22252a;color:#eee;font:18px/1.5 "Segoe UI",sans-serif}
+section{max-width:1278px;margin:0 auto;padding:24px 0}
+h2{margin:0 0 4px;font-weight:600}p{margin:0 0 12px;color:#bbb}
+canvas{display:block;width:100%;image-rendering:pixelated;border-radius:6px}
+</style></head><body>
+<section><h2>A. Natural</h2><p>Real proportions: long legs, slim bodies, small heads.</p><canvas id="a" width="213" height="100"></canvas></section>
+<section><h2>B. Round and cute</h2><p>Big heads, two eyes, short legs. More like toys or storybook animals.</p><canvas id="b" width="213" height="100"></canvas></section>
+<script>
+const C={
+deer:{d:'#4b2c20',o:'#b8703a',h:'#d8954f',s:'#8a4f2c',l:'#f6e3c0',k:'#2a1a18'},
+fox:{d:'#3a2420',o:'#d8672a',h:'#ee8a42',s:'#a8481f',l:'#fbeedd',k:'#2a1a18'},
+rabbit:{o:'#a98462',w:'#f8f1e4',s:'#85634a',l:'#dcc3a2',p:'#e9a7a0',k:'#2a1a18'},
+cat:{o:'#8d8f98',s:'#5d5f6b',l:'#f1efe9',p:'#e9a7a0',k:'#2a2a20'},
+dog:{o:'#c99a5b',h:'#e3bd80',s:'#9a7040',d:'#7a4b2c',l:'#f8efdc',p:'#d8564a',k:'#2a1a18'},
+bird:{o:'#3f7fc4',h:'#2b5b96',l:'#f2b184',y:'#f0b83a',k:'#1a1a22',d:'#4b2c20'}};
+const A={
+deer:['...d...d','d..d...d.d','d.dd...ddd','.dd.....d','..dd...d','...d..dd','....oodo.oo','...ooooooo','.ookoooo','kooooooo','.llooooo','....ooooo','....loooo','....looooo','....loooooohhhhhhhhoo','.....looooohhhohhhhoool','.....loooooooohoohooooll','.....looooooooooooooool','......oooooooooooooooo','......ooooooooooooooss','.......sooooooooooosss','.......ssslllllllsssss','.......oos.......sooss','.......oos........ooss','.......o.s........o.ss','.......o.s........o..s','.......o.s........o..s','.......o.s.......o..s','.......o.s.......o..s','.......o.s.......o..s','.......d.d.......d..d'],
+fox:['..d...d','..oo.oo','..ooooo','.ookooo..............oo','kllooooo............oooo','..llloooooooooooo..ooooo','....looooohhhhoooooooool','....llooohhhhooooosoooll','.....looooooooooos..oll','.....lsssooooooss','.....dd.ds...sd.dd','.....d..d.....d..d','.....d..d.....d..d','.....d..d.....d..d'],
+rabbit:['..o.o','..opo','..opo','..o.o','..ooo','.ooooo','.okoooooo','pooooooooo','.loooooooooo','..lloosooooo','..llooosooww','...ll.sslww','..lll.llll'],
+cat:['................oo','..o..o..........so','..oooo...........o','.okooo..........oo','.pollo..........o','..llooooooooooooo','...loosoosoosooo','...looosoosoosoo','...looooooooooos','...lollllloooss','...oo.s....oo.s','...o..s....o..s','...l..l....l..l'],
+dog:['....oo..............o','..oooodd...........oo','.okoooddd..........o','koooooddd.........oo','kllooodd..oooooooooo','.lllooooooooooohhooo','....llooooooohhhhooo','....llloooooooooooos','....lllooooooooooos','.....llllsssssoooss','.....oo.ss....oo.ss','.....oo.ss....oo.ss','.....o..s.....o..s','.....ll.ll....ll.ll'],
+bird:['..oo','.koooo','yooooohh','..llooo','...ll','...d']};
+const B={
+deer:['..d.....d','.dd.d.d.dd','..ddd.ddd','...d...d','oo.ooooo.oo','.ooooooooo','..okoookoo','..okoookoo','..oolllooo','..olkkllo','...lllloo','....looooooooo','....llooohoohool','....llooooohoooll','....loohoooooooll','....looooooooooo','.....oolllloooss','.....oo.ss.oo.ss','.....oo.ss.oo.ss','.....o..s..o..s','.....d..d..d..d'],
+fox:['..d.....d','..oo...oo','..ooo.ooo......oo','..ooooooo.....oooo','.okoooookoo..ooooo','.okoooookoooooooll','.llloollloooooolll','..llkkllooooooolll','...llllooooooos.l','...olllooooooos','...oollooooooss','...dd.dd.dd.dd','...dd.dd.dd.dd'],
+rabbit:['...oo..oo','...op..po','...op..po','...oo..oo','..oooooooo','.oooooooooo','.okoooookoo','.okooppokoo','.oollllloooo','..olllloooow','..oooooooooo','..ollllooo','..ll..llll'],
+cat:['..o....o','..oo..oo......o','..oooooo.......o','.oosoosoo......o','.okoookoo.....oo','.okoookoooooooo','.llopolloosooso','..llllloosoosoo','...oooooooooooo','...ollooosoosoo','...olloooooooos','...oo.oo..oo.oo','...ll.ll..ll.ll'],
+dog:['...oooooo','.ddoooooodd......o','.dddoooodddd....oo','.ddokookodd.....o','.ddokookodd....oo','..dollllodooooooo','...llkkllooooohoo','...lllllloooohhoo','....pplooooooooos','....llooooooooos','....llloooooooss','....oo.oo..oo.oo','....ll.ll..ll.ll'],
+bird:['..ooo','.koooo','yoooooh','.llooohh','.lllooo','..lll','..d.d']};
+const bg=new Image;bg.onload=()=>[['a',A],['b',B]].forEach(([id,set])=>{
+ const g=document.getElementById(id).getContext('2d');g.drawImage(bg,-48,-76);
+ const put=(n,x,y,flip)=>{const s=set[n],w=Math.max(...s.map(r=>r.length));
+  g.fillStyle='#6b9e41';g.fillRect(x+3,y-1,w-5,2);
+  s.forEach((r,j)=>[...r].forEach((c,i)=>{if(C[n][c]){g.fillStyle=C[n][c];g.fillRect(x+(flip?w-1-i:i),y-s.length+j,1,1)}}))};
+ put('deer',66,67);put('fox',12,66,1);put('cat',102,71);put('rabbit',42,80);put('dog',74,88,1);put('bird',108,84);put('bird',120,87,1);
+ const P=(x,y,c)=>{g.fillStyle=c;g.fillRect(x,y,1,1)};
+ const fly=(x,y,c)=>{[[-1,-1],[-2,-1],[-1,0],[1,-1],[2,-1],[1,0],[-2,-2],[2,-2]].forEach(([a,b])=>P(x+a,y+b,c));P(x,y,'#2a1a18');P(x,y-1,'#2a1a18')};
+ fly(36,58,'#f2a63a');fly(98,50,'#fbf7ea');fly(190,74,'#6fa8ec');
+ [[140,62],[168,58]].forEach(([x,y])=>{for(let i=0;i<5;i++)P(x+i,y,'#2f9c9a');P(x-1,y,'#1f6f72');P(x+1,y-1,'#dff4f4');P(x+2,y-2,'#dff4f4');P(x+1,y+1,'#dff4f4')});
+});bg.src='summer.png';
+</script></body></html>

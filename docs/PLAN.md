@@ -45,7 +45,25 @@ Not checked: midnight passing for real, and how the movement feels. No shooting 
 
 Changed from the plan: the big orange tree is now green in summer and turns in autumn like the others. Falling snow waits for the weather round. Seasons follow the northern half of the world.
 
-### Round 3: first animals
+### Round 3: first animals (part 1 built 2027-01-01, part 2 open)
+
+Answers (2027-01-01):
+
+- **Animals:** rabbits, deer, birds, fox, cat, dog, "animals like this", and also bugs.
+- **Reaction:** shy, but they learn. Fast moves scare them. Slow moves let them come closer, and later they can be petted.
+- **Night and winter:** they live by the rhythm. Most sleep at night, curled up where they can be found. Fewer in winter, rabbits turn white, tracks in the snow.
+- **How many:** a few at a time, usually two to five, sometimes none for a minute.
+- **Animal look:** B, round and cute (`docs/sketches/animals.html`).
+- **Bugs:** butterflies, dragonflies, bees, ladybugs and snails. Warm months only, not counted in the two to five animals.
+- **Cat and dog:** friendly visitors from a nearby home. They trust much faster, and the dog may run after the mouse.
+- **Order:** part 1 is rabbits, deer, birds and bugs. Part 2 is fox, cat and dog, improved by feedback on part 1.
+
+Part 1 checked on Windows 10: 23 automatic tests (among them: a fast mouse scares them, a patient mouse makes a friend to pet, they sleep at night and wake in the morning, nobody walks into the pond), pictures by day, night and winter, and the real wallpaper: about 1% of one processor core and 8 MB of memory.
+
+Not checked: how the animals feel with a real hand on the mouse. The distances, speeds and the time it takes to win their trust may need tuning.
+
+Notes: trust is shared by a whole kind and is forgotten when Glade closes, until the saving round. Birds do not stay at night.
+
 ### Round 4: the tool wheel and first powers
 ### Round 5: weather and soft balance
 ### Round 6: the forest remembers (saving, settings, start with Windows)
