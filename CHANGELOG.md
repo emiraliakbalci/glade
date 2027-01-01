@@ -1,8 +1,9 @@
 # Changes
 
-## Not released yet
+## 0.1.1
 
 - A new sign in the settings makes the background of the taskbar see-through.
+- On low screens the signs are a little thinner, so that all of them fit.
 ## 0.1.0
 
 The first version.
