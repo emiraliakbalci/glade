@@ -91,7 +91,7 @@ fn snapshot(path: &str, options: &[&str]) -> i32 {
     let (mut seconds, mut hour, mut date, mut mouse) = (5.0, 12.5, (2027, 6, 21), None);
     let (mut seed, mut age, mut wheel) = (1, 0.0, None);
     let mut uses = Vec::new();
-    let mut board = false;
+    let (mut board, mut hint) = (false, false);
     let (mut screen, mut click) = ((1920, 1080), None);
     let (mut weather, mut water, mut haze) = (1, 0.0, 0.0);
     for option in options {
@@ -111,6 +111,7 @@ fn snapshot(path: &str, options: &[&str]) -> i32 {
             ("size", Some([w, h])) if *w >= 100.0 && *h >= 100.0 => {
                 screen = (w.min(9999.0) as i32, h.min(9999.0) as i32);
             }
+            ("hint", Some([v])) => hint = *v > 0.0,
             ("click", Some([x, y])) => click = Some((*x, *y)),
             ("wheel", Some([x, y])) => wheel = Some((*x, *y)),
             ("use", Some([t, x, y])) if (0.0..5.0).contains(t) => {
@@ -144,6 +145,9 @@ fn snapshot(path: &str, options: &[&str]) -> i32 {
     }
     world.set_weather(weather::CHOICES[weather]);
     world.set_water(water, haze);
+    if hint {
+        world.hint = Some(board::Hint { age: 0.0 });
+    }
     if board {
         world.open_board(true);
     }
@@ -338,6 +342,9 @@ fn run(always: bool) -> i32 {
     let mut settings = Settings::load(&save::read_settings());
     desktop::set_menu_choices(MENU.map(|item| settings.get(item)));
 
+    // Whoever did not hear the forest yet learns about it once.
+    let silent = settings.get(settings::SOUND) == 0;
+    let mut hint = (silent && !save::has_note("sound-told")).then_some(board::Hint { age: 0.0 });
     let mut speaker = speaker::Speaker::new();
     // The outer loop starts again when the screen or the desktop changes.
     loop {
@@ -354,6 +361,7 @@ fn run(always: bool) -> i32 {
         let day = settings.day((y, m, d));
         let mut world = World::new(w, h, (screen.covered + scale - 1) / scale, day);
         world.settings = settings;
+        world.hint = hint;
         world.hour = wanted_hour(&day, clock);
         world.wake(d * 100_000 + (clock * 3600.0) as i32);
         match save::read() {
@@ -505,6 +513,13 @@ fn run(always: bool) -> i32 {
             last_frame = now;
             let cues = std::mem::take(&mut world.cues);
             let level = settings.get(settings::SOUND);
+            if level > 0 {
+                world.hint = None;
+            }
+            if hint.is_some() && world.hint.is_none_or(|h| h.age > 10.0) {
+                save::set_note("sound-told", true);
+            }
+            hint = world.hint;
             speaker.tell(level, !resting && !alone, world.scene(), cues);
 
             let saving = battery && settings.get(settings::BATTERY) == 1;

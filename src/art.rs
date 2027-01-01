@@ -193,6 +193,43 @@ pub fn noise(x: f32, y: f32) -> f32 {
     )
 }
 
+/// The same as `noise`, but quick for many places with the same `y`.
+pub struct NoiseRow {
+    iy: i32,
+    v: f32,
+    /// The corners between which the last place was.
+    cell: Option<i32>,
+    left: f32,
+    right: f32,
+}
+
+impl NoiseRow {
+    pub fn new(y: f32) -> Self {
+        let v = y - y.floor();
+        Self {
+            iy: y.floor() as i32,
+            v: v * v * (3.0 - 2.0 * v),
+            cell: None,
+            left: 0.0,
+            right: 0.0,
+        }
+    }
+
+    pub fn at(&mut self, x: f32) -> f32 {
+        let ix = x.floor() as i32;
+        if self.cell != Some(ix) {
+            let edge = |x: i32| {
+                let (a, b) = (hash(x, self.iy), hash(x, self.iy + 1));
+                a + (b - a) * self.v
+            };
+            (self.left, self.right) = (edge(ix), edge(ix + 1));
+            self.cell = Some(ix);
+        }
+        let t = x - x.floor();
+        self.left + (self.right - self.left) * (t * t * (3.0 - 2.0 * t))
+    }
+}
+
 /// A row of random numbers. The same seed gives the same row.
 pub struct Dice {
     seed: i32,
@@ -299,6 +336,17 @@ impl Canvas {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn quick_noise_is_the_same_noise() {
+        for y in [-3.2, 0.0, 7.7] {
+            let mut row = NoiseRow::new(y);
+            for i in 0..400 {
+                let x = i as f32 * 0.07 - 9.0;
+                assert!((row.at(x) - noise(x, y)).abs() < 0.0001);
+            }
+        }
+    }
 
     #[test]
     fn ramps_stay_inside_their_own_colours() {

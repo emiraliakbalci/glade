@@ -2,7 +2,7 @@
 
 use crate::animals::{Hand, Life, Mood, Perch, Place};
 use crate::art::{CLEAR, Canvas, Ramp, dither, hash, lighter, noise};
-use crate::board::{Action, Board};
+use crate::board::{Action, Board, Hint};
 use crate::bugs::{Air, Bugs};
 use crate::clock::{Day, Season};
 use crate::garden::{Field, Garden};
@@ -79,6 +79,8 @@ pub struct World {
     garden: Garden,
     wheel: Wheel,
     pub board: Board,
+    /// Tells about the sounds, once.
+    pub hint: Option<Hint>,
     pub settings: Settings,
     /// What the player asked for on the board.
     pub action: Option<Action>,
@@ -310,6 +312,7 @@ impl World {
             garden: Garden::new(field, 0),
             wheel: Wheel::default(),
             board: Board::default(),
+            hint: None,
             settings: Settings::default(),
             action: None,
             storm: draw_cloud(0.85, 3, Ramp::Storm),
@@ -371,6 +374,9 @@ impl World {
         } else if let Some(tool) = self.wheel.tool {
             self.wheel.keep();
             self.use_tool(tool, x, y);
+        } else if self.hint.is_some() && Hint::is_at(self.hint_foot(), self.w, (x, y)) {
+            self.hint = None;
+            self.sound(Voice::Wood, x);
         } else {
             self.life.click(x, y, &self.place);
         }
@@ -407,6 +413,11 @@ impl World {
         }
         self.look_around();
         self.changes += 1;
+    }
+
+    /// Where the hint stands.
+    fn hint_foot(&self) -> (f32, f32) {
+        (self.w as f32 * 0.42, self.place.top + 10.0)
     }
 
     fn sound(&mut self, voice: Voice, x: f32) {
@@ -600,6 +611,7 @@ impl World {
         std::mem::swap(&mut next.garden, &mut self.garden);
         std::mem::swap(&mut next.wheel, &mut self.wheel);
         std::mem::swap(&mut next.board, &mut self.board);
+        next.hint = self.hint;
         next.settings = self.settings;
         next.action = self.action;
         next.garden.dress(&next.season);
@@ -638,6 +650,12 @@ impl World {
     pub fn update(&mut self, dt: f32, mouse: Option<(f32, f32)>) {
         let dt = dt.clamp(0.0, 0.05);
         self.time += dt;
+        if let Some(hint) = &mut self.hint {
+            hint.age += dt;
+            if hint.age > Hint::LIFE {
+                self.hint = None;
+            }
+        }
         let (day, season) = (&self.day, &self.season);
         let sky = (self.choice, self.settings.get(settings::PACE));
         let next = Weather::of(sky, self.now, self.hour, day, season);
@@ -678,8 +696,14 @@ impl World {
                 cloud.x = -cloud.sprite.w as f32;
             }
         }
+        // The wind is the same for all blades above each other.
+        let breeze: Vec<f32> = (0..self.w)
+            .map(|x| wind(x as f32 + 0.5, self.time, gale))
+            .collect();
         for blade in &mut self.blades {
-            blade.bend(dt, self.time, gale, mouse);
+            let here = breeze.get(blade.x as usize).copied();
+            let here = here.unwrap_or_else(|| wind(blade.x as f32 + 0.5, self.time, gale));
+            blade.bend(dt, here, mouse);
         }
         self.wheel.update(dt, self.hand.speed > 3.0);
         let rain = self.wheel.tool == Some(Tool::Rain);
@@ -877,6 +901,9 @@ impl World {
                 f.set(x + 1, y, leaf.colour);
             }
         }
+        if self.hint.is_some() && !self.board.is_open() {
+            Hint::draw(&mut f, self.hint_foot());
+        }
         let air = self.air();
         let out = air.warm * self.day.darkness(self.hour);
         self.fireflies.draw(&mut f, self.time, out);
@@ -952,7 +979,8 @@ impl World {
                     (sin, cos) = (sin * STEP.1 + cos * STEP.0, cos * STEP.1 - sin * STEP.0);
                     if wave * gust > 0.4
                         && c != CLEAR
-                        && wave * gust + hash((px - shift) >> 1, y >> 1) * 0.6 > 1.0
+                        && (wave * gust > 1.0
+                            || wave * gust + hash((px - shift) >> 1, y >> 1) * 0.6 > 1.0)
                     {
                         self.lighter[c as usize]
                     } else {
@@ -1434,6 +1462,8 @@ mod speed {
             ("summer", 190, Choice::Clear, false),
             ("full garden", 190, Choice::Clear, true),
             ("storm", 190, Choice::Storm, true),
+            ("windy", 190, Choice::Windy, true),
+            ("windy autumn", 290, Choice::Windy, true),
             ("fog", 120, Choice::Fog, true),
             ("winter", 15, Choice::Rain, true),
         ] {

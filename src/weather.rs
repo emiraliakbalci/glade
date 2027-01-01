@@ -1,7 +1,7 @@
 //! The forest's own weather. It follows from the time alone, so it also goes
 //! on while Glade is closed, and nothing about it has to be saved.
 
-use crate::art::{Canvas, Ramp, dither, hash, noise};
+use crate::art::{Canvas, NoiseRow, Ramp, dither, hash, noise};
 use crate::clock::{Day, Season};
 use std::f32::consts::{PI, TAU};
 
@@ -307,14 +307,31 @@ pub fn draw_fog(f: &mut Canvas, fog: f32, time: f32, top: f32, bottom: f32) {
         let down = (y as f32 - top) / (bottom - top);
         // Thickest over the far edge of the meadow.
         let thick = (down * PI).sin().max(0.0).powf(0.7);
+        let strong = thick * (0.35 + fog * 0.95);
+        // Not even the thickest spot of this row would show.
+        if strong <= 0.3 || fog <= 0.15 {
+            continue;
+        }
+        let mut slow = NoiseRow::new(y as f32 / 7.0);
+        let mut fine = NoiseRow::new(y as f32 / 4.0 + 40.0);
         for x in 0..f.w {
-            let (px, py) = (x as f32, y as f32);
-            let slow = noise(px / 46.0 - time * 0.035, py / 7.0);
-            let fine = noise(px / 19.0 + time * 0.05, py / 4.0 + 40.0);
-            let here = (slow * 0.7 + fine * 0.3) * thick * (0.35 + fog * 0.95);
+            let px = x as f32;
             // Never solid, so that trees and animals can be seen through it.
-            let over = (here - 0.3).min(0.3) * 2.0 - (dither(x, y) + 0.5) * 0.75;
-            if over > 0.0 && fog > 0.15 {
+            let hole = (dither(x, y) + 0.5) * 0.75;
+            let over = |slow: f32, fine: f32| {
+                let here = (slow * 0.7 + fine * 0.3) * strong;
+                (here - 0.3).min(0.3) * 2.0 - hole
+            };
+            // Many dots are holes anyway, and need no closer look.
+            if over(1.0, 1.0) <= 0.0 {
+                continue;
+            }
+            let slow = slow.at(px / 46.0 - time * 0.035);
+            if over(slow, 1.0) <= 0.0 {
+                continue;
+            }
+            let over = over(slow, fine.at(px / 19.0 + time * 0.05));
+            if over > 0.0 {
                 f.set(x, y, Ramp::Mist.at(over * 4.0 + 0.1));
             }
         }

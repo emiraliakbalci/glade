@@ -192,30 +192,6 @@ impl Board {
         let p = Plan::new(f.w, open, self.second_page);
         let on = mouse.map_or(Spot::Outside, |m| self.spot(&p, m));
         let wood = |i: usize| Ramp::Wood.nth(i);
-        let plank = |f: &mut Canvas, x: i32, y: i32, w: i32, h: i32, salt: i32, lit: bool| {
-            for py in y..y + h {
-                for px in x..x + w {
-                    let edge = px == x || py == y || px == x + w - 1 || py == y + h - 1;
-                    let corner = (px == x || px == x + w - 1) && (py == y || py == y + h - 1);
-                    if corner {
-                        continue;
-                    }
-                    let grain = hash((px + salt * 13) / 9, py * 3 + salt) < 0.16;
-                    f.set(
-                        px,
-                        py,
-                        match () {
-                            _ if edge => wood(0),
-                            _ if py == y + 1 => wood(if lit { 6 } else { 5 }),
-                            _ if py == y + h - 2 => wood(2),
-                            _ if lit => wood(6),
-                            _ if grain => wood(3),
-                            _ => wood(4),
-                        },
-                    );
-                }
-            }
-        };
         let middle = p.x + p.w / 2;
         for py in p.y..open.max(p.y + p.h) {
             for px in -3..=3i32 {
@@ -224,7 +200,7 @@ impl Board {
             }
         }
         let from = if p.narrow { 0 } else { 30 };
-        plank(f, p.x + from, p.y, p.w - from - 3, TITLE - 2, 1, false);
+        plank(f, (p.x + from, p.y, p.w - from - 3, TITLE - 2), 1, false);
         let ink = wood(0);
         let title = "Settings";
         text::write(f, title, middle - text::width(title) / 2, p.y + 4, ink);
@@ -244,7 +220,7 @@ impl Board {
                 true => (p.x, p.w),
                 false => (p.x + 2 + lean, p.w - 4),
             };
-            plank(f, x, y, w, p.row, i as i32 + 3, lit);
+            plank(f, (x, y, w, p.row), i as i32 + 3, lit);
             text::write(
                 f,
                 item.label,
@@ -264,7 +240,7 @@ impl Board {
             if spot == Spot::Old && !self.has_old {
                 continue;
             }
-            plank(f, x, y, w, ROW, 40, on == spot);
+            plank(f, (x, y, w, ROW), 40, on == spot);
             let name = match (spot, self.sure) {
                 (Spot::More, _) if self.second_page => "Back",
                 (Spot::More, _) => "More signs",
@@ -273,6 +249,80 @@ impl Board {
                 _ => "New forest",
             };
             text::write(f, name, x + w / 2 - text::width(name) / 2, y + 3, ink);
+        }
+    }
+}
+
+/// One wooden sign: its corner and its size.
+fn plank(f: &mut Canvas, (x, y, w, h): (i32, i32, i32, i32), salt: i32, lit: bool) {
+    let wood = |i: usize| Ramp::Wood.nth(i);
+    for py in y..y + h {
+        for px in x..x + w {
+            let edge = px == x || py == y || px == x + w - 1 || py == y + h - 1;
+            let corner = (px == x || px == x + w - 1) && (py == y || py == y + h - 1);
+            if corner {
+                continue;
+            }
+            let grain = hash((px + salt * 13) / 9, py * 3 + salt) < 0.16;
+            f.set(
+                px,
+                py,
+                match () {
+                    _ if edge => wood(0),
+                    _ if py == y + 1 => wood(if lit { 6 } else { 5 }),
+                    _ if py == y + h - 2 => wood(2),
+                    _ if lit => wood(6),
+                    _ if grain => wood(3),
+                    _ => wood(4),
+                },
+            );
+        }
+    }
+}
+
+/// A small sign that tells about the sounds, once.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Hint {
+    /// Seconds that it was seen.
+    pub age: f32,
+}
+
+const HINT: [&str; 4] = [
+    "The forest has",
+    "sound. Click the",
+    "pine tree by",
+    "the clock.",
+];
+
+impl Hint {
+    /// How long it stays.
+    pub const LIFE: f32 = 120.0;
+
+    /// Corner and size. `foot` is where its pole stands.
+    fn area(foot: (f32, f32), w: i32) -> (i32, i32, i32, i32) {
+        let wide = HINT.iter().map(|t| text::width(t)).max().unwrap_or(0) + 11;
+        let high = HINT.len() as i32 * 9 + 7;
+        let x = (foot.0 as i32 - wide / 2).clamp(0, (w - wide).max(0));
+        (x, foot.1 as i32 - high - 9, wide, high)
+    }
+
+    pub fn is_at(foot: (f32, f32), w: i32, (x, y): (f32, f32)) -> bool {
+        let (left, top, wide, high) = Self::area(foot, w);
+        (left..left + wide).contains(&(x as i32)) && (top..top + high).contains(&(y as i32))
+    }
+
+    pub fn draw(f: &mut Canvas, foot: (f32, f32)) {
+        let (x, y, w, h) = Self::area(foot, f.w);
+        let middle = x + w / 2;
+        for py in y + h..=foot.1 as i32 {
+            for (px, shade) in [(-2, 0), (-1, 1), (0, 2), (1, 2), (2, 0)] {
+                f.set(middle + px, py, Ramp::Wood.nth(shade));
+            }
+        }
+        plank(f, (x, y, w, h), 7, false);
+        for (i, line) in HINT.iter().enumerate() {
+            let at = middle - text::width(line) / 2;
+            text::write(f, line, at, y + 4 + i as i32 * 9, Ramp::Wood.nth(0));
         }
     }
 }
@@ -316,6 +366,20 @@ mod tests {
                 }
             }
             assert_eq!(seen, if w < 206 { ON_BOARD } else { ON_BOARD * 2 });
+        }
+    }
+
+    #[test]
+    fn the_hint_fits_everywhere() {
+        assert!(HINT.iter().all(|t| text::knows(t)));
+        for w in [96, 320] {
+            let (x, y, wide, _) = Hint::area((w as f32 * 0.42, 140.0), w);
+            assert!(x >= 0 && x + wide <= w && y > 40);
+            assert!(Hint::is_at(
+                (w as f32 * 0.42, 140.0),
+                w,
+                (x as f32 + 2.0, y as f32 + 2.0)
+            ));
         }
     }
 

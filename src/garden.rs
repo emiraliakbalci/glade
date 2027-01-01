@@ -2,7 +2,7 @@
 
 use crate::art::{Canvas, Dice, Ramp, dither, hash, noise};
 use crate::clock::Season;
-use crate::grass::Blade;
+use crate::grass::{Blade, wind};
 use crate::trees::{Tree, bush, oak, pine};
 use std::f32::consts::TAU;
 use std::fmt::Write;
@@ -409,7 +409,7 @@ impl Garden {
         }
         for p in &mut self.plants {
             for b in &mut p.blades {
-                b.bend(dt, time, gale, mouse);
+                b.bend(dt, wind(b.x as f32 + 0.5, time, gale), mouse);
             }
         }
         for p in &mut self.puffs {

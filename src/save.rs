@@ -93,6 +93,7 @@ pub fn delete_all() {
         "settings.txt",
         "icons-hidden",
         "setup-no",
+        "sound-told",
     ] {
         let _ = fs::remove_file(folder.join(name));
     }

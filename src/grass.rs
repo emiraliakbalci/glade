@@ -42,10 +42,11 @@ impl Blade {
         }
     }
 
-    pub fn bend(&mut self, dt: f32, time: f32, gale: f32, mouse: Option<(f32, f32)>) {
+    /// `breeze` is the wind at this blade.
+    pub fn bend(&mut self, dt: f32, breeze: f32, mouse: Option<(f32, f32)>) {
         let x = self.x as f32 + 0.5;
         let tall = self.height as f32;
-        let mut target = wind(x, time, gale) * tall * 0.35;
+        let mut target = breeze * tall * 0.35;
         if let Some((mx, my)) = mouse {
             let dx = x - mx;
             let dy = self.y as f32 - tall * 0.5 - my;
@@ -68,7 +69,7 @@ impl Blade {
         let flat = 1.0 - 0.4 * bend * bend;
         let foot = self.y - lift;
         let lush = wet > 0.0 && wet > crate::art::hash(self.x, self.y + 300);
-        let dry = -wet > crate::art::hash(self.x, self.y + 301);
+        let dry = wet < 0.0 && -wet > crate::art::hash(self.x, self.y + 301);
         let mut last = self.x;
         let mut tip = (self.x, foot);
         for j in 0..=self.height {

@@ -200,9 +200,28 @@ Decided while building:
 - Rabbits and deer are silent.
 - Sound costs less than 1% of one processor core while it plays, and nothing while it is off.
 
-Not checked: how it sounds to a person, a headset or Bluetooth speakers, changing speakers while it plays, a real call, and a locked computer.
+The user listened to every sound and said they are good.
 
-### Round 9: optimization and release (not started)
+Not checked: a headset or Bluetooth speakers, changing speakers while it plays, a real call, and a locked computer.
+
+### Round 9: optimization and release (built 2027-01-02, not published yet)
+
+Answers (2027-01-02):
+
+- **Lighter:** windy and stormy days first. Everything should look the same.
+- **Finding sound:** a small wooden sign, once: sound is in the pine tree menu.
+- **New versions:** a line in the menu shows the version, and a click opens the download page in the browser. Glade itself never goes online.
+- **Release:** version 0.2.0 is published after the user tried it and says it is good.
+
+Decided while building:
+
+- Measured again under equal conditions, wind and storms cost only a little more than a calm day. The 4% that the question mentioned probably came from the mouse being on the desktop. Mist was the most expensive weather, so it got most of the work.
+- Ten comparison pictures look exactly the same before and after.
+- The sign stays for two minutes, counted only while the forest can be seen. A click on it, or turning the sound on, takes it away. After ten seconds it counts as read and never comes back.
+
+Not checked: the sign, the version line and the sound menu with a real mouse.
+
+Left to do: the user tries it. Then version 0.2.0 is published.
 
 ## Later ideas
 

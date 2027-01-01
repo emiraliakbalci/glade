@@ -1,9 +1,12 @@
 # Changes
 
-## Not released yet
+## 0.2.0
 
 - **Sound:** wind, rain, thunder, birds, crickets, an owl, the visiting animals and your own tools. Off at first. Turn it on in the pine tree menu.
 - The sound fades out while windows cover the desktop, and while something else plays.
+- A small wooden sign tells about the sounds, once.
+- The menu shows the version. Click it to open the page with new versions in your browser.
+- Lighter: mist takes about half the work it took before, and wind and storms take less too.
 ## 0.1.2
 
 - On upright screens the signpost has two pages, so that every sign can be reached.

@@ -67,7 +67,7 @@ cargo run --release -- --here
 ## Good to know
 
 - It stops drawing when a window covers the whole desktop.
-- It uses no internet and collects nothing.
+- It uses no internet and collects nothing. To look for a new version, click the version in the tree icon menu: that opens the releases page in your browser.
 - While its sound is on, it asks Windows how loud other programs are, to make room for them. It never hears what they play, and it never uses the microphone.
 - Every sound is made by Glade itself while it runs. There are no recordings.
 - Your forest is kept in one small text file: `%APPDATA%\Glade\forest.txt`. Delete it while Glade is closed to start over.

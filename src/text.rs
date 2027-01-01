@@ -4,6 +4,7 @@ use crate::art::Canvas;
 
 /// Columns of each letter from left to right. The lowest bit is the top.
 const LETTERS: &[(char, [u8; 5])] = &[
+    ('.', [0x40, 0, 0, 0, 0]),
     ('A', [0x7E, 0x11, 0x11, 0x11, 0x7E]),
     ('B', [0x7F, 0x49, 0x49, 0x49, 0x36]),
     ('C', [0x3E, 0x41, 0x41, 0x41, 0x22]),

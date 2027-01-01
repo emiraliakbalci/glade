@@ -35,6 +35,9 @@ const MENU_PAUSE: usize = 1;
 const MENU_QUIT: usize = 2;
 const MENU_AUTOSTART: usize = 3;
 const MENU_SETTINGS: usize = 4;
+const MENU_VERSION: usize = 5;
+/// Opened in the browser of the user. Glade itself never goes online.
+const NEW_VERSIONS: PCWSTR = w!("https://github.com/emiraliakbalci/glade/releases");
 const MENU_TIMES: usize = 10;
 const MENU_WEATHER: usize = 30;
 const MENU_SOUND: usize = 50;
@@ -342,6 +345,13 @@ unsafe fn show_menu(window: HWND) {
         let mark = if autostart { MF_CHECKED } else { 0 };
         let name = w!("Start with Windows");
         AppendMenuW(menu, MF_STRING | mark, MENU_AUTOSTART, name);
+        let name = concat!(
+            "Version ",
+            env!("CARGO_PKG_VERSION"),
+            ": look for a new one"
+        );
+        let name: Vec<u16> = name.encode_utf16().chain([0]).collect();
+        AppendMenuW(menu, MF_STRING, MENU_VERSION, name.as_ptr());
         AppendMenuW(menu, MF_STRING, MENU_QUIT, w!("Close Glade"));
         let mut at = POINT { x: 0, y: 0 };
         GetCursorPos(&mut at);
@@ -353,6 +363,10 @@ unsafe fn show_menu(window: HWND) {
                 PAUSED.fetch_xor(true, Ordering::Relaxed);
             }
             MENU_SETTINGS => SETTINGS_ASKED.store(true, Ordering::Relaxed),
+            MENU_VERSION => {
+                let open = SW_SHOWNORMAL;
+                ShellExecuteW(window, w!("open"), NEW_VERSIONS, null(), null(), open);
+            }
             MENU_AUTOSTART => {
                 crate::autostart::set(!autostart);
             }
