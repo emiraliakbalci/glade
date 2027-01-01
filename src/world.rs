@@ -10,6 +10,7 @@ use crate::grass::{Blade, wind};
 use crate::light::Gloom;
 use crate::night::{Fireflies, Shine, Sky};
 use crate::settings::{self, Settings};
+use crate::sound::{Cue, Scene, Voice};
 use crate::trees::{Tree, oak, pine};
 use crate::weather::{self, Choice, Show, Weather};
 use crate::wheel::{Tool, Wheel};
@@ -90,6 +91,8 @@ pub struct World {
     now: f64,
     /// Counts what the player did, to know when to save.
     pub changes: u32,
+    /// Sounds since the last picture.
+    pub cues: Vec<Cue>,
     pond: Pond,
     lighter: Vec<u8>,
     frame: Canvas,
@@ -316,6 +319,7 @@ impl World {
             deck,
             now: 0.0,
             changes: 0,
+            cues: Vec::new(),
             pond,
             lighter: lighter(),
             frame: Canvas::new(w, h),
@@ -337,12 +341,17 @@ impl World {
     pub fn hold(&mut self, x: f32, y: f32) {
         if !self.board.is_open() {
             self.wheel.open((x, y), self.w as f32, self.open());
+            self.sound(Voice::WheelOpens, x);
         }
     }
 
     /// The button was let go after holding it.
     pub fn let_go(&mut self, x: f32, y: f32) {
+        let open = self.wheel.is_open();
         self.wheel.let_go((x, y));
+        if open && !self.wheel.is_open() {
+            self.sound(Voice::Wood, x);
+        }
     }
 
     /// True while clicks belong to the wheel or to a tool.
@@ -355,8 +364,10 @@ impl World {
         if self.board.is_open() {
             let size = (self.w, self.open() as i32);
             self.action = self.board.click((x, y), size, &mut self.settings);
+            self.sound(Voice::Wood, x);
         } else if self.wheel.is_open() {
             self.wheel.choose((x, y));
+            self.sound(Voice::Wood, x);
         } else if let Some(tool) = self.wheel.tool {
             self.wheel.keep();
             self.use_tool(tool, x, y);
@@ -370,20 +381,27 @@ impl World {
         match tool {
             Tool::Rain => self.garden.start_rain(x, y, carried),
             Tool::Seeds => {
-                self.garden.plant(x, y, &self.season);
+                let grows = self.garden.plant(x, y, &self.season);
+                let (gx, gy) = self.garden.on_ground(x, y);
+                let wet = !grows && self.garden.in_water(gx, gy);
+                self.sound(if wet { Voice::Splash } else { Voice::Plant }, x);
             }
             Tool::Dig => {
                 self.garden.dig(x, y);
+                self.sound(Voice::Dig, x);
             }
             Tool::Raise => {
                 self.garden.raise(x, y);
+                self.sound(Voice::Pat, x);
             }
             Tool::Treats => {
                 let (x, y) = self.garden.on_ground(x, y);
                 if self.garden.in_water(x, y) {
                     self.garden.puff(x, y);
+                    self.sound(Voice::Splash, x);
                 } else {
                     self.life.drop_treat(x, y);
+                    self.sound(Voice::Treat, x);
                 }
             }
         }
@@ -391,11 +409,60 @@ impl World {
         self.changes += 1;
     }
 
+    fn sound(&mut self, voice: Voice, x: f32) {
+        // Nobody takes them away in tests and pictures.
+        if self.cues.len() < 20 {
+            let side = self.side(x);
+            self.cues.push(Cue { voice, side });
+        }
+    }
+
+    /// Where this is for the ears: -1.0 is left, 1.0 is right.
+    fn side(&self, x: f32) -> f32 {
+        (x / self.w as f32 * 2.0 - 1.0).clamp(-1.0, 1.0)
+    }
+
+    /// What can be heard all the time.
+    pub fn scene(&self) -> Scene {
+        let (day, season) = (&self.day, &self.season);
+        let snowing = self.is_snowing();
+        let dry = (1.0 - self.weather.rain * 1.6).max(0.0);
+        let calm = 1.0 - self.weather.wind * 0.5;
+        let light = day.daylight(self.hour);
+        // They sing most around sunrise, and once more before the evening.
+        let near = |middle: f32, wide: f32| (1.0 - ((light - middle) / wide).abs()).max(0.0);
+        let morning = self.hour < day.noon();
+        let song = if morning {
+            near(0.6, 2.2)
+        } else {
+            near(0.9, 1.5) * 0.5
+        };
+        let awake = ((light + 0.8) / 0.6).clamp(0.0, 1.0);
+        let birds = awake * (0.5 + song) * (1.0 - season.snow * 0.8) * dry * calm;
+        let dark = day.darkness(self.hour);
+        let mild = 1.0 - season.snow;
+        let pour = self.garden.is_raining() && !snowing;
+        let purr = self.life.purrs();
+        let at = |x: Option<f32>| x.map_or((0.0, 0.0), |x| (1.0, self.side(x)));
+        Scene {
+            wind: self.weather.wind * if snowing { 0.75 } else { 1.0 },
+            leaves: 1.0 - season.bare * 0.9,
+            rain: if snowing { 0.0 } else { self.weather.rain },
+            birds,
+            crickets: dark * season.warm * dry * calm,
+            owls: dark * dry * (0.4 + 0.6 * mild),
+            spring: (100..175).contains(&day.of_year),
+            pour: at(pour.then(|| self.garden.cloud_x())),
+            purr: at(purr),
+        }
+    }
+
     /// Opens the board with the settings. `has_old` is whether there is an old
     /// forest to bring back.
     pub fn open_board(&mut self, has_old: bool) {
         self.wheel = Wheel::default();
         self.board.open(has_old);
+        self.sound(Voice::WheelOpens, self.w as f32 / 2.0);
     }
 
     /// For films: puts the tool away.
@@ -543,6 +610,7 @@ impl World {
         next.now = self.now;
         next.look_around();
         next.changes = self.changes;
+        std::mem::swap(&mut next.cues, &mut self.cues);
         *self = next;
     }
 
@@ -579,7 +647,12 @@ impl World {
         } else {
             self.weather.rain
         };
+        let before = self.show.strikes().0;
         self.show.update(dt, &self.weather, self.thunder(), wet);
+        let (strikes, across) = self.show.strikes();
+        if strikes != before {
+            self.sound(Voice::Thunder, across * self.w as f32);
+        }
         let gale = self.weather.wind;
         self.sky.update(dt);
         self.fireflies.update(dt, self.time, mouse);
@@ -592,6 +665,9 @@ impl World {
         let hand = if seen { &self.hand } else { &nobody };
         self.life.crowd = [0.5, 1.0, 1.8][self.settings.get(settings::ANIMALS)];
         self.life.update(dt, &self.place, mood, hand, &butterflies);
+        for (voice, x) in std::mem::take(&mut self.life.heard) {
+            self.sound(voice, x);
+        }
         let cat = self.life.pounce();
         self.bugs
             .update(dt, self.time, &self.place, &self.flowers, &self.hand, cat);
@@ -1189,6 +1265,37 @@ mod tests {
         assert_eq!(world.garden.plants.len(), 5);
         world.click(2.0, 2.0);
         assert!(!world.is_busy());
+    }
+
+    #[test]
+    fn the_forest_sounds_like_its_hour_and_season() {
+        let at = |of_year, hour| {
+            let mut world = World::new(320, 180, 7, Day { of_year, moon: 0.5 });
+            world.hour = hour;
+            world.scene()
+        };
+        let (dawn, noon, night) = (at(150, 5.5), at(150, 12.5), at(190, 1.0));
+        assert!(dawn.birds > noon.birds && noon.birds > 0.3);
+        assert!(night.birds == 0.0 && night.crickets > 0.6 && night.owls > 0.5);
+        let (winter, cold) = (at(20, 12.5), at(20, 1.0));
+        assert!(winter.birds < 0.2 && cold.crickets < 0.05);
+
+        let mut world = World::new(320, 180, 7, SUMMER);
+        world.hour = 12.5;
+        world.set_weather(Choice::Rain);
+        assert!(world.scene().rain > 0.5 && world.scene().birds < 0.1);
+        world.set_weather(Choice::Storm);
+        run(&mut world, 30.0, None);
+        assert!(world.cues.iter().any(|c| c.voice == Voice::Thunder));
+        world.cues.clear();
+        world.hold(50.0, 60.0);
+        world.use_tool(Tool::Dig, 20.0, 140.0);
+        let voices: Vec<_> = world.cues.iter().map(|c| c.voice).collect();
+        assert_eq!(voices, [Voice::WheelOpens, Voice::Dig]);
+        assert!(world.cues[1].side < -0.5);
+        world.use_tool(Tool::Rain, 300.0, 60.0);
+        run(&mut world, 0.2, None);
+        assert!(world.scene().pour.0 == 1.0 && world.scene().pour.1 > 0.5);
     }
 
     #[test]

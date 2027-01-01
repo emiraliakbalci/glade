@@ -38,8 +38,9 @@ pub const SEE_MOUSE: usize = 9;
 pub const ON_BOARD: usize = 10;
 pub const TIME: usize = 10;
 pub const WEATHER: usize = 11;
+pub const SOUND: usize = 12;
 
-pub const ITEMS: [Item; 12] = [
+pub const ITEMS: [Item; 13] = [
     item("animals", "Animals", &["Few", "Normal", "Many"], 1),
     item("pace", "Weather changes", &["Rarely", "Normal", "Often"], 1),
     item("drawing", "Movement", &["Saving", "Normal", "Smooth"], 1),
@@ -72,6 +73,7 @@ pub const ITEMS: [Item; 12] = [
         &["own", "clear", "rain", "storm", "fog", "windy"],
         0,
     ),
+    item("sound", "", &["off", "quiet", "normal", "loud"], 0),
 ];
 
 #[derive(Clone, Copy, PartialEq, Debug)]

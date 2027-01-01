@@ -2,6 +2,7 @@
 //! to trust the mouse.
 
 use crate::art::{Canvas, Dice, Ramp, hash};
+use crate::sound::Voice;
 use crate::sprites::{self, Sprite};
 use std::f32::consts::{PI, TAU};
 use std::fmt::Write;
@@ -237,6 +238,11 @@ pub struct Life {
     until_flock: f32,
     /// Sleeping places that are taken.
     beds: Vec<usize>,
+    /// What could be heard, and where.
+    pub heard: Vec<(Voice, f32)>,
+    until_bark: f32,
+    /// Sounds have their own dice, so that they never change what happens.
+    bark_dice: Dice,
 }
 
 /// Seconds that tracks stay in the snow.
@@ -248,6 +254,9 @@ const WET: f32 = 0.3;
 impl Life {
     pub fn empty() -> Self {
         Self {
+            heard: Vec::new(),
+            until_bark: 0.0,
+            bark_dice: Dice::new(5),
             dice: Dice::new(1),
             animals: Vec::new(),
             // Cats and dogs already know people.
@@ -359,6 +368,7 @@ impl Life {
         butterflies: &[(f32, f32)],
     ) {
         self.visits(dt, place, mood);
+        self.call(dt);
         let mut startled_birds = false;
         self.beds = self.animals.iter().filter_map(|a| a.bed).collect();
         let hunters: Vec<_> = self
@@ -435,6 +445,32 @@ impl Life {
             h.y -= 7.0 * dt;
         }
         self.hearts.retain(|h| h.age < 1.2);
+    }
+
+    /// The dog barks a little when it is happy, and the fox calls now and then.
+    fn call(&mut self, dt: f32) {
+        self.until_bark -= dt;
+        for a in &self.animals {
+            if a.act == Act::Sleep {
+                continue;
+            }
+            let (voice, often) = match a.kind {
+                Kind::Fox => (Voice::Fox, 1.0 / 45.0),
+                Kind::Dog if a.mission == Mission::Chase => (Voice::Bark, 0.5),
+                Kind::Dog => (Voice::Bark, 1.0 / 50.0),
+                _ => continue,
+            };
+            if self.until_bark <= 0.0 && self.bark_dice.chance(often * dt) {
+                self.heard.push((voice, a.x));
+                self.until_bark = 5.0;
+            }
+        }
+    }
+
+    /// Where a cat is being petted.
+    pub fn purrs(&self) -> Option<f32> {
+        let cat = |a: &&Animal| a.kind == Kind::Cat && a.act == Act::Enjoy;
+        self.animals.iter().find(cat).map(|a| a.x)
     }
 
     /// Lets new animals in, and decides how many there should be.
@@ -543,6 +579,9 @@ impl Life {
             place.w + 14.0
         };
         let mut a = self.make(kind, from, y);
+        if kind == Kind::Dog {
+            self.heard.push((Voice::Bark, from));
+        }
         go(&mut a, (x, y), Act::Walk);
         self.animals.push(a);
     }
@@ -650,6 +689,7 @@ impl Life {
     }
 
     fn fly_away(&mut self, a: &mut Animal, place: &Place) {
+        self.heard.push((Voice::Wings, a.x));
         a.leaving = true;
         a.perch = None;
         let side = if a.x < place.w / 2.0 { -1.0 } else { 1.0 };
@@ -969,6 +1009,7 @@ impl Life {
             held: false,
             age: 0.0,
         });
+        self.heard.push((Voice::Bark, dog.x));
         dog.mission = Mission::Fetch;
         dog.z = 0.0;
         dog.stay = dog.stay.max(40.0);

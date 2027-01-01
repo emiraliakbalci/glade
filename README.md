@@ -26,6 +26,8 @@ The forest has its own weather: showers, snow, thunderstorms far behind the hill
 
 Pick Settings in the tree icon menu and a signpost appears in the forest. There you choose how many animals come, how often the weather changes, how much power Glade uses, the season or the southern half of the world, how the mouse works, and whether the background of the taskbar is see-through. You can also begin with a new forest there, and bring the old one back.
 
+The forest can also be heard: wind, rain, far thunder, birds in the morning, crickets and an owl at night, and the animals that visit. Sound is off at first. Click the tree icon, pick Sound, and choose Quiet, Normal or Loud. It fades out while windows cover the desktop, and while music, a video or a call plays.
+
 **Early version.** See [the plan](docs/PLAN.md).
 
 | | |
@@ -66,6 +68,8 @@ cargo run --release -- --here
 
 - It stops drawing when a window covers the whole desktop.
 - It uses no internet and collects nothing.
+- While its sound is on, it asks Windows how loud other programs are, to make room for them. It never hears what they play, and it never uses the microphone.
+- Every sound is made by Glade itself while it runs. There are no recordings.
 - Your forest is kept in one small text file: `%APPDATA%\Glade\forest.txt`. Delete it while Glade is closed to start over.
 - The see-through taskbar is off at first. Only its background changes, never its buttons, icons or clock. It is made for Windows 10 and may do nothing on Windows 11.
 - It fills the main screen only, for now.

@@ -216,6 +216,12 @@ impl Show {
         }
     }
 
+    /// How many times there was lightning, and where the last one is, from
+    /// 0.0 to 1.0.
+    pub fn strikes(&self) -> (i32, f32) {
+        (self.count, 0.3 + hash(self.count, 451) * 0.4)
+    }
+
     /// A soft glow in the sky, from 0.0 to 1.0.
     pub fn flash(&self) -> f32 {
         (1.0 - self.strike / 0.6).max(0.0)

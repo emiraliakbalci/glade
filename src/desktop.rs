@@ -37,6 +37,7 @@ const MENU_AUTOSTART: usize = 3;
 const MENU_SETTINGS: usize = 4;
 const MENU_TIMES: usize = 10;
 const MENU_WEATHER: usize = 30;
+const MENU_SOUND: usize = 50;
 
 /// In the order of `weather::CHOICES`.
 const WEATHER: [PCWSTR; 6] = [
@@ -47,6 +48,9 @@ const WEATHER: [PCWSTR; 6] = [
     w!("Fog"),
     w!("Windy"),
 ];
+/// In the order of `sound::LEVELS`.
+const SOUND: [PCWSTR; 4] = [w!("Off"), w!("Quiet"), w!("Normal"), w!("Loud")];
+static SOUND_CHOICE: AtomicUsize = AtomicUsize::new(0);
 static WEATHER_CHOICE: AtomicUsize = AtomicUsize::new(0);
 static SETTINGS_ASKED: AtomicBool = AtomicBool::new(false);
 
@@ -55,12 +59,21 @@ pub fn settings_asked() -> bool {
     SETTINGS_ASKED.swap(false, Ordering::Relaxed)
 }
 
-/// The time of day and the weather picked in the menu, as numbers.
-pub fn menu_choices() -> (usize, usize) {
-    (TIME_CHOICE.load(Ordering::Relaxed), weather_choice())
+pub fn sound_choice() -> usize {
+    SOUND_CHOICE.load(Ordering::Relaxed)
 }
 
-pub fn set_menu_choices(time: usize, weather: usize) {
+/// The time of day, the weather and the sound picked in the menu, as numbers.
+pub fn menu_choices() -> [usize; 3] {
+    [
+        TIME_CHOICE.load(Ordering::Relaxed),
+        weather_choice(),
+        sound_choice(),
+    ]
+}
+
+pub fn set_menu_choices([time, weather, sound]: [usize; 3]) {
+    SOUND_CHOICE.store(sound.min(SOUND.len() - 1), Ordering::Relaxed);
     TIME_CHOICE.store(time.min(TIMES.len() - 1), Ordering::Relaxed);
     WEATHER_CHOICE.store(weather.min(WEATHER.len() - 1), Ordering::Relaxed);
 }
@@ -70,6 +83,14 @@ pub fn on_battery() -> bool {
     unsafe {
         let mut power: SYSTEM_POWER_STATUS = zeroed();
         GetSystemPowerStatus(&mut power) != 0 && power.ACLineStatus == 0
+    }
+}
+
+/// True when the computer is locked or a screen saver runs.
+pub fn nobody_there() -> bool {
+    unsafe {
+        let mut state = 0;
+        SHQueryUserNotificationState(&mut state) >= 0 && state == QUNS_NOT_PRESENT
     }
 }
 
@@ -306,8 +327,14 @@ unsafe fn show_menu(window: HWND) {
             let mark = if i == weather_choice() { MF_CHECKED } else { 0 };
             AppendMenuW(weather, MF_STRING | mark, MENU_WEATHER + i, *name);
         }
-        // The menu cleans up the smaller one inside it.
+        // The menu cleans up the smaller ones inside it.
         AppendMenuW(menu, MF_POPUP, weather as usize, w!("Weather"));
+        let sound = CreatePopupMenu();
+        for (i, name) in SOUND.iter().enumerate() {
+            let mark = if i == sound_choice() { MF_CHECKED } else { 0 };
+            AppendMenuW(sound, MF_STRING | mark, MENU_SOUND + i, *name);
+        }
+        AppendMenuW(menu, MF_POPUP, sound as usize, w!("Sound"));
         AppendMenuW(menu, MF_SEPARATOR, 0, null());
         AppendMenuW(menu, MF_STRING, MENU_SETTINGS, w!("Settings"));
         AppendMenuW(menu, MF_STRING, MENU_PAUSE, pause);
@@ -332,6 +359,9 @@ unsafe fn show_menu(window: HWND) {
             MENU_QUIT => PostQuitMessage(0),
             id if (MENU_WEATHER..MENU_WEATHER + WEATHER.len()).contains(&id) => {
                 WEATHER_CHOICE.store(id - MENU_WEATHER, Ordering::Relaxed);
+            }
+            id if (MENU_SOUND..MENU_SOUND + SOUND.len()).contains(&id) => {
+                SOUND_CHOICE.store(id - MENU_SOUND, Ordering::Relaxed);
             }
             id if (MENU_TIMES..MENU_TIMES + TIMES.len()).contains(&id) => {
                 TIME_CHOICE.store(id - MENU_TIMES, Ordering::Relaxed);

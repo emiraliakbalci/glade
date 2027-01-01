@@ -335,6 +335,11 @@ impl Garden {
         self.rain > 0.0
     }
 
+    /// Where the rain cloud of the player is.
+    pub fn cloud_x(&self) -> f32 {
+        self.cloud.0
+    }
+
     /// Dry places for animals.
     pub fn shelters(&self) -> impl Iterator<Item = (f32, f32)> {
         let big = |p: &&Plant| p.kind != Kind::Flowers && p.size() > 0.4;

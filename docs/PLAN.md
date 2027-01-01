@@ -176,7 +176,34 @@ The user tried it and said it is good. The project is public and version 0.1.0 i
 - **See-through taskbar** (asked for and built on 2027-01-02, published as 0.1.1): a choice on the signpost, off at first. Only the background of the taskbar becomes transparent, everything else on it stays the same. Glade renews it about ten times a second, because Windows puts its own background back now and then.
 - **Signpost on upright screens** (built on 2027-01-02, published as 0.1.2): it was too tall there. Now it has two pages with a "More signs" button. Wide screens are unchanged.
 
+## Second update
+
+### Round 8: sound (built 2027-01-02)
+
+Answers (2027-01-02):
+
+- **At first:** silent until the user turns it on. Glade remembers the choice.
+- **Style:** soft and natural, good to have on for hours.
+- **Covered:** the sound fades out when windows cover the whole desktop, and then uses nothing.
+- **Sounds:** all four kinds: weather, time of day, the user's own actions, and the visiting animals.
+- **Switch:** in the pine tree menu: Sound, with Off, Quiet, Normal and Loud. Not on the signpost.
+- **Other sound:** when music, a video or a call plays, the forest fades out. It comes back softly some seconds after that ends.
+- **Fullness:** calm, with quiet pauses. Soft wind, and a bird every now and then.
+- **Source:** Glade makes every sound itself while it runs. No recordings.
+
+Decided while building:
+
+- Only sounds of other programs that last longer than about two seconds count, so a short message sound does not stop the forest. It comes back six seconds after the other sound ends.
+- The sound also stops while Glade is paused, and while the computer is locked.
+- Falling snow makes no sound, and in winter there are only a few thin bird notes.
+- The thunder comes two to four seconds after the lightning.
+- Rabbits and deer are silent.
+- Sound costs less than 1% of one processor core while it plays, and nothing while it is off.
+
+Not checked: how it sounds to a person, a headset or Bluetooth speakers, changing speakers while it plays, a real call, and a locked computer.
+
+### Round 9: optimization and release (not started)
+
 ## Later ideas
 
 - More than one screen
-- Sound

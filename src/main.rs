@@ -21,6 +21,9 @@ mod save;
 mod settings;
 #[cfg(windows)]
 mod setup;
+mod sound;
+#[cfg(windows)]
+mod speaker;
 mod sprites;
 #[cfg(windows)]
 mod taskbar;
@@ -320,6 +323,7 @@ impl Drop for Icons {
 #[cfg(windows)]
 fn run(always: bool) -> i32 {
     use std::time::{Duration, Instant};
+    const MENU: [usize; 3] = [settings::TIME, settings::WEATHER, settings::SOUND];
 
     desktop::use_real_pixels();
     if !desktop::claim_single_instance() {
@@ -332,11 +336,9 @@ fn run(always: bool) -> i32 {
     let mut icons = Icons { started: false };
     let mut taskbar = taskbar::Taskbar::default();
     let mut settings = Settings::load(&save::read_settings());
-    desktop::set_menu_choices(
-        settings.get(settings::TIME),
-        settings.get(settings::WEATHER),
-    );
+    desktop::set_menu_choices(MENU.map(|item| settings.get(item)));
 
+    let mut speaker = speaker::Speaker::new();
     // The outer loop starts again when the screen or the desktop changes.
     loop {
         let wallpaper = desktop::main_screen().and_then(|s| Some((s, desktop::Wallpaper::new(s)?)));
@@ -368,6 +370,7 @@ fn run(always: bool) -> i32 {
         let mut resting_mouse = None;
         let mut board = BoardGuest::default();
         let mut hidden = false;
+        let mut alone = false;
         let mut first = true;
         let mut last_look = Instant::now();
         let mut last_frame = Instant::now();
@@ -390,6 +393,7 @@ fn run(always: bool) -> i32 {
                 }
                 hidden = !always && wallpaper.is_hidden();
                 battery = desktop::on_battery();
+                alone = desktop::nobody_there();
             }
             if desktop::settings_asked() {
                 world.open_board(save::read_before().is_some());
@@ -404,9 +408,9 @@ fn run(always: bool) -> i32 {
             if !world.board.is_open() {
                 board.leave(&icons);
             }
-            let (time, sky) = desktop::menu_choices();
-            world.settings.set(settings::TIME, time);
-            world.settings.set(settings::WEATHER, sky);
+            for (item, choice) in MENU.into_iter().zip(desktop::menu_choices()) {
+                world.settings.set(item, choice);
+            }
             if world.settings != settings {
                 settings = world.settings;
                 save::write_settings(&settings.save());
@@ -499,6 +503,9 @@ fn run(always: bool) -> i32 {
                 first = false;
             }
             last_frame = now;
+            let cues = std::mem::take(&mut world.cues);
+            let level = settings.get(settings::SOUND);
+            speaker.tell(level, !resting && !alone, world.scene(), cues);
 
             let saving = battery && settings.get(settings::BATTERY) == 1;
             let drawing = if saving {
