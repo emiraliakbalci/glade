@@ -19,6 +19,8 @@ pub struct Place {
     /// Sleeping places. The first one is for deer.
     pub beds: Vec<(f32, f32)>,
     pub perches: Vec<Perch>,
+    /// Dry places under trees and bushes.
+    pub shelters: Vec<(f32, f32)>,
     pub horizon: f32,
 }
 
@@ -54,6 +56,9 @@ pub struct Mood {
     pub snow: f32,
     /// Around sunset, when the fox comes.
     pub evening: bool,
+    pub rain: f32,
+    /// How badly dry or flooded the forest is.
+    pub hard: f32,
 }
 
 /// The mouse as the animals see it.
@@ -235,6 +240,8 @@ pub struct Life {
 /// Seconds that tracks stay in the snow.
 const TRACK_LIFE: f32 = 120.0;
 const NIGHT: f32 = 0.6;
+/// Rain that sends animals under the trees.
+const WET: f32 = 0.3;
 
 impl Life {
     pub fn empty() -> Self {
@@ -434,7 +441,7 @@ impl Life {
         if self.until_change <= 0.0 {
             self.until_change = self.dice.roll(50.0, 110.0);
             let most = if mood.snow > 0.3 { 3.99 } else { 5.99 };
-            self.wanted = self.dice.roll(0.6, most) as usize;
+            self.wanted = (self.dice.roll(0.6, most) * (1.0 - mood.hard * 0.7)) as usize;
         }
         // The smell of food brings guests sooner.
         if !self.treats.is_empty() && !night {
@@ -443,7 +450,8 @@ impl Life {
         }
         self.until_visit -= dt;
         if self.until_visit <= 0.0 {
-            self.until_visit = self.dice.roll(8.0, 22.0);
+            let slow = if mood.rain > WET { 3.0 } else { 1.0 };
+            self.until_visit = self.dice.roll(8.0, 22.0) * slow;
             self.visit(place, mood, night);
         }
 
@@ -781,6 +789,9 @@ impl Life {
             }
         }
         let night = mood.dark > NIGHT;
+        if mood.rain > WET && (!night || a.owl) && !a.leaving && self.take_shelter(a, place) {
+            return;
+        }
         if a.kind == Kind::Bird {
             self.decide_bird(a, place, mood);
             return;
@@ -891,6 +902,39 @@ impl Life {
                 go(a, (x, y), Act::Walk);
             }
         }
+    }
+
+    /// Goes under the nearest tree, or waits there for the rain to end.
+    fn take_shelter(&mut self, a: &mut Animal, place: &Place) -> bool {
+        // Each one has its own side of the tree.
+        let side = (a.look % 5 - 2) as f32 * 5.0;
+        let far = |p: &(f32, f32)| (p.0 + side - a.x).abs() + (p.1 - a.y).abs() * 2.0;
+        let dry = |p: &&(f32, f32)| !place.in_pond(p.0 + side, p.1);
+        let near = place.shelters.iter().filter(dry);
+        let Some(&spot) = near.min_by(|p, q| far(p).total_cmp(&far(q))) else {
+            return false;
+        };
+        if a.perch.is_none() && far(&spot) < 6.0 {
+            a.stay = a.stay.max(30.0);
+            let lies = matches!(a.kind, Kind::Fox | Kind::Cat | Kind::Dog);
+            a.act = if lies && self.dice.chance(0.6) {
+                Act::Rest
+            } else if self.dice.chance(0.5) {
+                Act::Look
+            } else {
+                Act::Stand
+            };
+            a.wait = self.dice.roll(3.0, 8.0);
+            return true;
+        }
+        let (x, y) = (spot.0 + side, spot.1);
+        if a.kind == Kind::Bird {
+            a.perch = None;
+            start_flight(a, (x, y, 0.0), 62.0);
+        } else {
+            go(a, (x, y), Act::Walk);
+        }
+        true
     }
 
     /// Throws the stick when the dog is close to this click.
@@ -1503,6 +1547,8 @@ mod tests {
         dark: 0.0,
         snow: 0.0,
         evening: false,
+        rain: 0.0,
+        hard: 0.0,
     };
     const STEP: f32 = 1.0 / 30.0;
 
@@ -1513,6 +1559,7 @@ mod tests {
             bottom: 161.0,
             pond: (212.0, 146.0, 55.0, 10.0),
             pools: Vec::new(),
+            shelters: vec![(40.0, 148.0), (250.0, 145.0)],
             beds: vec![(105.0, 146.0), (52.0, 150.0), (66.0, 153.0), (290.0, 150.0)],
             perches: vec![Perch {
                 x: 75.0,
@@ -1551,6 +1598,8 @@ mod tests {
                     dark: ((minute - 12.0) * 2.0).clamp(0.0, 1.0),
                     snow: if seed % 2 == 0 { 0.0 } else { 0.8 },
                     evening: (10.5..12.5).contains(&minute),
+                    rain: 0.0,
+                    hard: 0.0,
                 };
                 life.update(STEP, &place, mood, &hand, &[]);
                 assert!(life.animals.len() <= 5, "too many animals");
@@ -1585,6 +1634,8 @@ mod tests {
             dark: 1.0,
             snow: 0.0,
             evening: false,
+            rain: 0.0,
+            hard: 0.0,
         };
         let mut life = Life::new(3, &place, night);
         let all = life.animals.len();
@@ -1709,6 +1760,43 @@ mod tests {
             pounces += i32::from(pounced);
         }
         assert!(pounces >= 6, "only {pounces} cats tried");
+    }
+
+    #[test]
+    fn rain_sends_them_under_the_trees() {
+        let place = place();
+        let wet = Mood { rain: 0.8, ..DAY };
+        for seed in 0..6 {
+            let mut life = Life::new(seed, &place, DAY);
+            for _ in 0..30 * 60 {
+                life.update(STEP, &place, wet, &Hand::default(), &[]);
+            }
+            let dry = |a: &&Animal| place.shelters.iter().any(|s| (s.0 - a.x).abs() < 16.0);
+            let here = life.animals.iter().filter(|a| !a.leaving && a.stay < 190.0);
+            let all = here.clone().count();
+            assert!(
+                here.filter(dry).count() * 2 >= all,
+                "seed {seed} stands in the rain"
+            );
+        }
+    }
+
+    #[test]
+    fn fewer_come_when_the_forest_is_not_well() {
+        let place = place();
+        let count = |hard: f32| {
+            let mood = Mood { hard, ..DAY };
+            let mut life = Life::new(5, &place, mood);
+            let mut sum = 0;
+            for i in 0..20 * 60 * 20 {
+                life.update(0.05, &place, mood, &Hand::default(), &[]);
+                sum += if i > 6000 { life.animals.len() } else { 0 };
+            }
+            sum
+        };
+        let (well, ill) = (count(0.0), count(1.0));
+        assert!(ill * 3 < well * 2, "{ill} against {well}");
+        assert!(ill > 0);
     }
 
     #[test]

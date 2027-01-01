@@ -6,8 +6,10 @@ use crate::bugs::{Air, Bugs};
 use crate::clock::{Day, Season};
 use crate::garden::{Field, Garden};
 use crate::grass::{Blade, wind};
+use crate::light::Gloom;
 use crate::night::{Fireflies, Shine, Sky};
 use crate::trees::{Tree, oak, pine};
+use crate::weather::{self, Choice, Show, Weather};
 use crate::wheel::{Tool, Wheel};
 use std::f32::consts::TAU;
 
@@ -74,6 +76,12 @@ pub struct World {
     garden: Garden,
     wheel: Wheel,
     storm: Canvas,
+    pub choice: Choice,
+    weather: Weather,
+    show: Show,
+    /// Big grey clouds that come down when the weather turns.
+    deck: Vec<Cloud>,
+    now: f64,
     /// Counts what the player did, to know when to save.
     pub changes: u32,
     pond: Pond,
@@ -242,6 +250,18 @@ impl World {
                 }
             })
             .collect();
+        let count = (w / 20).max(4);
+        let deck = (0..count)
+            .map(|i| {
+                let size = 1.3 + hash(i, 24) * 0.9;
+                Cloud {
+                    sprite: draw_cloud(size, i + 50, Ramp::Storm),
+                    x: spread(i, count, w, 25) as f32 - 20.0,
+                    y: (hash(i, 26) * at.y(150.0)) as i32 - 24,
+                    speed: 1.2 + hash(i, 27),
+                }
+            })
+            .collect();
         let falling = (0..w / 45)
             .map(|i| Falling {
                 x: 0.0,
@@ -281,6 +301,11 @@ impl World {
             garden: Garden::new(field, 0),
             wheel: Wheel::default(),
             storm: draw_cloud(0.85, 3, Ramp::Storm),
+            choice: Choice::Clear,
+            weather: Weather::default(),
+            show: Show::new(),
+            deck,
+            now: 0.0,
             changes: 0,
             pond,
             lighter: lighter(),
@@ -348,13 +373,51 @@ impl World {
                 }
             }
         }
-        self.place.pools = self.garden.pools();
+        self.look_around();
         self.changes += 1;
     }
 
     /// Lets plants grow up to this time, in seconds since 1970.
     pub fn grow(&mut self, now: f64) {
-        self.garden.grow(now, &self.season);
+        self.now = now;
+        let since = self.garden.clock().unwrap_or(now);
+        let passed = now - since;
+        let rained = if passed > 120.0 {
+            weather::rain_between(since, now, &self.season)
+        } else {
+            // Weather from the menu is mostly for the eye.
+            let part = if self.choice == Choice::Own { 1.0 } else { 0.2 };
+            self.weather.rain * part * passed.max(0.0) as f32 / 3600.0
+        };
+        self.garden.grow(now, &self.season, rained);
+        self.look_around();
+    }
+
+    /// Shows the chosen weather at once, and lets it work for a while.
+    pub fn set_weather(&mut self, choice: Choice) {
+        self.choice = choice;
+        self.weather = Weather::of(choice, self.now, self.hour, &self.day, &self.season);
+    }
+
+    /// For pictures: how dry or wet the ground is, and mist in the air.
+    pub fn set_water(&mut self, water: f32, haze: f32) {
+        self.garden.water = water.clamp(-1.0, 1.0);
+        self.show.haze = haze.clamp(0.0, 1.0);
+        self.grow(self.now);
+    }
+
+    /// Tells the animals about new water and new trees.
+    fn look_around(&mut self) {
+        self.place.pools = self.garden.pools();
+        let (top, bottom) = (self.place.top, self.place.bottom);
+        let first = self.trees[self.behind..].iter();
+        let first = first.map(|t| (t.x as f32, t.y as f32));
+        self.place.shelters.clear();
+        self.place.shelters.extend(
+            first
+                .chain(self.garden.shelters())
+                .map(|(x, y)| (x, (y + 2.0).clamp(top, bottom))),
+        );
     }
 
     /// Everything that should be there next time, as text.
@@ -376,7 +439,7 @@ impl World {
                 self.garden.load_line(line, &self.season);
             }
         }
-        self.place.pools = self.garden.pools();
+        self.look_around();
         true
     }
 
@@ -391,15 +454,19 @@ impl World {
             snow: self.season.snow,
             evening: self.hour > self.day.noon()
                 && (-1.2..1.5).contains(&self.day.daylight(self.hour)),
+            rain: self.weather.rain,
+            hard: self.garden.hard(),
         }
     }
 
     fn air(&self) -> Air {
         let early = self.hour < self.day.noon();
         let since = self.day.daylight(self.hour);
+        // Small wings stay at home in the rain.
+        let fine = (1.0 - self.weather.rain * 2.0).max(0.0);
         Air {
-            flowers: self.season.flowers,
-            warm: self.season.warm,
+            flowers: self.season.flowers * fine,
+            warm: self.season.warm * fine,
             light: 1.0 - self.day.darkness(self.hour),
             morning: if early && (-0.5..3.5).contains(&since) {
                 1.0
@@ -425,14 +492,33 @@ impl World {
         std::mem::swap(&mut next.garden, &mut self.garden);
         std::mem::swap(&mut next.wheel, &mut self.wheel);
         next.garden.dress(&next.season);
-        next.place.pools = next.garden.pools();
+        std::mem::swap(&mut next.show, &mut self.show);
+        std::mem::swap(&mut next.deck, &mut self.deck);
+        next.weather = self.weather;
+        next.choice = self.choice;
+        next.now = self.now;
+        next.look_around();
         next.changes = self.changes;
         *self = next;
     }
 
     /// The colours for the picture at this hour.
     pub fn palette(&self) -> Vec<u32> {
-        crate::light::palette(&self.day, self.hour)
+        let gloom = Gloom {
+            clouds: self.weather.clouds,
+            thunder: self.thunder(),
+            flash: self.show.flash(),
+        };
+        crate::light::palette(&self.day, self.hour, gloom)
+    }
+
+    /// Snow clouds make no lightning.
+    fn thunder(&self) -> f32 {
+        if self.is_snowing() {
+            0.0
+        } else {
+            self.weather.thunder
+        }
     }
 
     /// Moves the world forward. `mouse` is in world pixels, or `None` when the
@@ -440,6 +526,16 @@ impl World {
     pub fn update(&mut self, dt: f32, mouse: Option<(f32, f32)>) {
         let dt = dt.clamp(0.0, 0.05);
         self.time += dt;
+        let (day, season) = (&self.day, &self.season);
+        let next = Weather::of(self.choice, self.now, self.hour, day, season);
+        self.weather.glide(&next, 1.0 - (-dt / 4.0).exp());
+        let wet = if self.garden.is_raining() {
+            1.0
+        } else {
+            self.weather.rain
+        };
+        self.show.update(dt, &self.weather, self.thunder(), wet);
+        let gale = self.weather.wind;
         self.sky.update(dt);
         self.fireflies.update(dt, self.time, mouse);
         self.hand.update(dt, mouse);
@@ -451,19 +547,20 @@ impl World {
         self.bugs
             .update(dt, self.time, &self.place, &self.flowers, &self.hand, cat);
         self.drop_leaves(dt);
-        for cloud in &mut self.clouds {
-            cloud.x += cloud.speed * dt;
+        for cloud in self.clouds.iter_mut().chain(&mut self.deck) {
+            cloud.x += cloud.speed * (1.0 + gale * 6.0) * dt;
             if cloud.x > self.w as f32 {
                 cloud.x = -cloud.sprite.w as f32;
             }
         }
         for blade in &mut self.blades {
-            blade.bend(dt, self.time, mouse);
+            blade.bend(dt, self.time, gale, mouse);
         }
         self.wheel.update(dt, self.hand.speed > 3.0);
         let rain = self.wheel.tool == Some(Tool::Rain);
         let carried = mouse.filter(|_| rain && !self.wheel.is_open());
-        self.garden.update(dt, self.time, mouse, carried);
+        let sky = (self.weather.rain, gale);
+        self.garden.update(dt, self.time, sky, mouse, carried);
     }
 
     /// True when rain falls as snow.
@@ -520,7 +617,7 @@ impl World {
             }
             Extra::Animal(i) => {
                 let (x, y) = self.life.feet(i);
-                let breeze = |x| wind(x, self.time);
+                let breeze = |x| wind(x, self.time, self.weather.wind);
                 self.life.draw_animal(f, i, self.mood(), breeze, lift(x, y));
             }
         }
@@ -548,7 +645,7 @@ impl World {
                 }
                 continue;
             }
-            let breeze = wind(leaf.x, self.time);
+            let breeze = wind(leaf.x, self.time, self.weather.wind);
             leaf.x += (breeze * 14.0 + (self.time * 2.4 + leaf.ground).sin() * 5.0) * dt;
             leaf.y += (5.0 + (self.time * 3.1 + leaf.x * 0.2).sin() * 2.5) * dt;
             if leaf.y > leaf.ground {
@@ -561,13 +658,32 @@ impl World {
     pub fn draw(&mut self) -> &Canvas {
         let mut f = std::mem::replace(&mut self.frame, Canvas::new(0, 0));
         f.px.copy_from_slice(&self.plain_sky.px);
+        let now = (&self.day, self.hour);
         let shine = self
             .sky
-            .draw(&mut f, &self.plain_sky, &self.day, self.hour, self.time);
+            .draw(&mut f, &self.plain_sky, now, self.time, self.weather.clouds);
         for cloud in &self.clouds {
             f.stamp(&cloud.sprite, cloud.x as i32, cloud.y);
         }
-        self.life.draw_flock(&mut f, self.time);
+        let horizon = self.place.horizon;
+        let sun = self.day.daylight(self.hour).clamp(0.0, 1.0);
+        let bow = self.show.haze * sun * (1.0 - self.weather.clouds).powi(2);
+        if !self.is_snowing() {
+            let left = self.day.sun_way(self.hour) < 0.5;
+            weather::draw_rainbow(&mut f, horizon, left, bow);
+        }
+        if self.thunder() > 0.3 {
+            self.show.draw_bolt(&mut f, horizon);
+        }
+        if self.weather.clouds > 0.0 {
+            let up = ((1.0 - self.weather.clouds) * 80.0) as i32;
+            for cloud in &self.deck {
+                f.stamp(&cloud.sprite, cloud.x as i32, cloud.y - up);
+            }
+        }
+        if self.weather.clouds < 0.4 {
+            self.life.draw_flock(&mut f, self.time);
+        }
         f.stamp(&self.hills, 0, 0);
         for tree in &self.trees[..self.behind] {
             self.draw_tree(&mut f, tree, 0);
@@ -578,12 +694,17 @@ impl World {
         self.garden.draw_hollows(&mut f, |f, middle, size| {
             self.draw_water(f, middle, size, &shine);
         });
-        let pond = self.pond;
-        let full = (
-            pond.rx + self.garden.pond * 3.5,
-            pond.ry + self.garden.pond * 1.4,
-        );
-        self.draw_water(&mut f, (pond.x, pond.y), full, &shine);
+        let middle = (self.pond.x, self.pond.y);
+        let full = self.garden.pond_size();
+        if !snowing {
+            for (middle, size) in self.garden.puddles() {
+                self.draw_water(&mut f, middle, size, &shine);
+            }
+        }
+        self.draw_water(&mut f, middle, full, &shine);
+        if !snowing && self.weather.rain > 0.05 {
+            weather::draw_rings(&mut f, self.weather.rain, self.time, middle, full);
+        }
         self.life.draw_tracks(&mut f);
 
         let mut front_drawn = false;
@@ -611,7 +732,7 @@ impl World {
                     if meadow && (self.life.presses(b.x, b.y) || self.garden.is_bare(x, y)) {
                         continue;
                     }
-                    let wet = if snowing { 0.0 } else { self.garden.wet(x) };
+                    let wet = if snowing { 0.0 } else { self.garden.green(x) };
                     let up = if meadow {
                         self.garden.height(x, y)
                     } else {
@@ -631,10 +752,32 @@ impl World {
                 f.set(x + 1, y, leaf.colour);
             }
         }
-        let out = self.season.warm * self.day.darkness(self.hour);
-        self.fireflies.draw(&mut f, self.time, out);
         let air = self.air();
+        let out = air.warm * self.day.darkness(self.hour);
+        self.fireflies.draw(&mut f, self.time, out);
         self.bugs.draw(&mut f, self.time, air, &self.hand);
+        let (top, bottom) = (self.place.top, self.place.bottom);
+        weather::draw_fog(
+            &mut f,
+            self.weather.fog,
+            self.time,
+            horizon - 12.0,
+            bottom + 2.0,
+        );
+        if self.weather.wind > 0.3 {
+            let ramp = match self.season {
+                s if s.snow > 0.2 => Ramp::Snow,
+                s if s.turned > 0.2 => Ramp::Autumn,
+                s if s.warm < 0.3 && s.flowers > 0.1 => Ramp::Petal,
+                _ => Ramp::Leaf,
+            };
+            self.show
+                .draw_flying(&mut f, self.weather.wind, self.time, ramp, bottom);
+        }
+        if self.weather.rain > 0.0 {
+            let land = (top - 20.0, bottom + 12.0);
+            weather::draw_rain(&mut f, &self.weather, self.time, snowing, land);
+        }
         self.life.draw_stick(&mut f);
         self.life.draw_hearts(&mut f);
         let cloud = self.wheel.tool == Some(Tool::Rain) && self.hand.at.is_some();
@@ -654,7 +797,7 @@ impl World {
 
     fn draw_tree(&self, f: &mut Canvas, tree: &Tree, lift: i32) {
         let t = self.time;
-        let gust = wind(tree.x as f32, t);
+        let gust = wind(tree.x as f32, t, self.weather.wind);
         for part in &tree.parts {
             let wobble = if part.leaves {
                 (t * 1.1 + part.phase).sin() * gust * 0.8
@@ -742,6 +885,7 @@ fn find_places(at: Layout, pond: Pond, trees: &[Tree], season: &Season) -> Place
         ]
         .map(|(x, y)| (at.x(x), at.y(y)))
         .to_vec(),
+        shelters: Vec::new(),
         perches: trees
             .iter()
             .filter(|t| t.autumn.is_none() || leafy)
@@ -951,6 +1095,25 @@ mod tests {
                 let colours = world.palette().len();
                 let frame = world.draw();
                 assert!(frame.px.iter().all(|&c| (c as usize) < colours));
+            }
+        }
+    }
+
+    #[test]
+    fn every_weather_can_be_drawn_in_every_season() {
+        for of_year in [15, 100, 190, 300] {
+            for choice in weather::CHOICES {
+                let mut world = World::new(320, 180, 7, Day { of_year, moon: 0.5 });
+                world.wake(3);
+                world.grow(1.0e6);
+                world.choice = choice;
+                for water in [-1.0, 1.0] {
+                    world.set_water(water, 1.0);
+                    run(&mut world, 20.0, None);
+                    let colours = world.palette().len();
+                    let frame = world.draw();
+                    assert!(frame.px.iter().all(|&c| (c as usize) < colours));
+                }
             }
         }
     }

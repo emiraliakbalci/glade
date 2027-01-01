@@ -104,7 +104,29 @@ Not checked: the wheel with a real mouse, Windows 11, several screens.
 
 Added later (2027-01-01), asked for by the user: a double-click on an empty spot hides and shows the desktop icons. Not while a tool is held, because quick clicks belong to the tool. Closing Glade brings the icons back, and the next start hides them again.
 
-### Round 5: weather and soft balance
+### Round 5: weather and soft balance (built 2027-01-01)
+
+Answers (2027-01-01):
+
+- **Kinds:** rain and snow, thunderstorms (soft flash, far behind the hills), fog and rainbows, windy days.
+- **Pace:** calm. Mostly fair, showers of 10 to 30 minutes a few times a day, some days dry.
+- **Balance:** gentle, over days. Dry days turn the grass yellow and shrink the pond. A lot of rain makes it spill over and leaves puddles. It always recovers by itself.
+- **Your part:** the rain cloud waters, trees and bushes keep the ground green longer, and ponds you dig take up extra water.
+- **Animals:** they shelter under trees and bushes in rain. Fewer come when it is very dry or flooded, and they return when the forest is well.
+- **Menu:** own weather, or Clear, Rain, Storm, Fog or Windy until you go back to its own.
+- **While closed:** the weather goes on, but a long break never leaves the forest dried out or flooded.
+- **Looks:** rain A, soft grey, and mist 1, thin dots (`docs/sketches/weather.png`).
+
+Decided while building:
+
+- The weather follows from the date and time alone, so it also passes while Glade is closed, and nothing extra is saved for it. Some weeks are wetter than others.
+- A rainbow also comes after the player's own rain cloud.
+- A "long break" is more than a day and a half.
+- Weather picked in the menu is mostly for the eye: it waters the ground five times more slowly than real showers. Like the time of day, the choice goes back to the forest's own after a restart.
+- In winter nothing floods or dries out, and snow clouds make no lightning.
+
+Not checked: drought and flood over real days (only with time sped up), Windows 11, several screens.
+
 ### Round 6: settings
 
 Start with Windows was asked for earlier and is built (2027-01-01): a choice in the tree icon menu, off until you pick it.

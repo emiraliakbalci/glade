@@ -18,11 +18,14 @@ pub struct Blade {
 }
 
 /// Wind strength at a spot, from 0.0 (still) to about 1.0 (strong gust).
-pub fn wind(x: f32, t: f32) -> f32 {
+/// `gale` makes it a windy day.
+pub fn wind(x: f32, t: f32, gale: f32) -> f32 {
     let gust = (t * 0.45 - x * 0.018).sin() * 0.5 + 0.5;
     let slow = (t * 0.11).sin() * 0.5 + 0.5;
     let flutter = (t * 2.6 - x * 0.11).sin() * 0.12;
-    (0.12 + gust * gust * (0.4 + slow * 0.5) + flutter).max(0.0)
+    let calm = (0.12 + gust * gust * (0.4 + slow * 0.5) + flutter).max(0.0);
+    let shake = (t * 5.3 - x * 0.07).sin() * 0.2 + 0.6;
+    calm * (1.0 + gale * 0.9) + gale * shake
 }
 
 impl Blade {
@@ -39,10 +42,10 @@ impl Blade {
         }
     }
 
-    pub fn bend(&mut self, dt: f32, time: f32, mouse: Option<(f32, f32)>) {
+    pub fn bend(&mut self, dt: f32, time: f32, gale: f32, mouse: Option<(f32, f32)>) {
         let x = self.x as f32 + 0.5;
         let tall = self.height as f32;
-        let mut target = wind(x, time) * tall * 0.35;
+        let mut target = wind(x, time, gale) * tall * 0.35;
         if let Some((mx, my)) = mouse {
             let dx = x - mx;
             let dy = self.y as f32 - tall * 0.5 - my;
@@ -58,11 +61,13 @@ impl Blade {
     }
 
     /// `lift` is the height of the ground, `wet` how much rain it got.
+    /// Below zero it is that dry.
     pub fn draw(&self, f: &mut Canvas, lift: i32, wet: f32) {
         let tall = self.height as f32;
         let bend = (self.lean / tall).clamp(-1.0, 1.0);
         let foot = self.y - lift;
         let lush = wet > 0.0 && wet > crate::art::hash(self.x, self.y + 300);
+        let dry = -wet > crate::art::hash(self.x, self.y + 301);
         let mut last = self.x;
         let mut tip = (self.x, foot);
         for j in 0..=self.height {
@@ -70,6 +75,8 @@ impl Blade {
             let x = self.x + (self.lean * up.powf(1.5)).round() as i32;
             let y = foot - (j as f32 * (1.0 - 0.4 * bend * bend)).round() as i32;
             let colour = match self.ramp {
+                Ramp::Meadow if dry => Ramp::Dry.at(if up > 0.8 { 0.7 } else { 0.0 }),
+                Ramp::Front if dry => Ramp::Dry.at(0.05 + up * 0.5),
                 // Meadow tufts are dark at the foot and bright at the tip.
                 Ramp::Meadow if lush => Ramp::Lush.at(if up > 0.8 { 0.7 } else { 0.0 }),
                 Ramp::Meadow => Ramp::Meadow.at(if up > 0.8 { 0.5 } else { 0.0 }),

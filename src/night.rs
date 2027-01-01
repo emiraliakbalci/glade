@@ -1,6 +1,6 @@
 //! Sun, moon, stars, shooting stars and fireflies.
 
-use crate::art::{Canvas, Ramp, hash};
+use crate::art::{Canvas, Ramp, dither, hash};
 use crate::clock::Day;
 use std::f32::consts::{PI, TAU};
 
@@ -69,15 +69,24 @@ impl Sky {
     }
 
     /// Draws everything in the sky. `plain` is the sky without anything in it.
-    pub fn draw(&self, f: &mut Canvas, plain: &Canvas, day: &Day, hour: f32, time: f32) -> Shine {
+    /// Clouds (`veil`) hide it dot by dot.
+    pub fn draw(
+        &self,
+        f: &mut Canvas,
+        plain: &Canvas,
+        (day, hour): (&Day, f32),
+        time: f32,
+        veil: f32,
+    ) -> Shine {
         let dark = day.darkness(hour);
+        let seen = |x: i32, y: i32| dither(x, y) + 0.5 >= veil * 1.25;
         for s in &self.stars {
-            if dark >= s.dark {
+            if dark >= s.dark && seen(s.x, s.y) {
                 let twinkle = (time * (0.8 + s.light) + s.phase).sin() * 0.25;
                 f.set(s.x, s.y, Ramp::Star.at(s.light * 0.8 + twinkle));
             }
         }
-        if self.wait < 0.0 && dark >= 1.0 {
+        if self.wait < 0.0 && dark >= 1.0 && veil < 0.3 {
             self.draw_streak(f);
         }
 
@@ -89,10 +98,14 @@ impl Sky {
         if (-0.05..=1.05).contains(&way) {
             let (x, y) = self.place(way, day.sun_height());
             disc(f, (x, y), 30, |dx, dy| {
-                ((dx + dy) & 1 == 0).then(|| Ramp::Halo.at(0.0))
+                ((dx + dy) & 1 == 0 && seen(x + dx, y + dy)).then(|| Ramp::Halo.at(0.0))
             });
-            disc(f, (x, y), 21, |_, _| Some(Ramp::Halo.at(1.0)));
-            disc(f, (x, y), 14, |_, _| Some(Ramp::Sun.at(0.0)));
+            disc(f, (x, y), 21, |dx, dy| {
+                seen(x + dx, y + dy).then(|| Ramp::Halo.at(1.0))
+            });
+            disc(f, (x, y), 14, |dx, dy| {
+                seen(x + dx, y + dy).then(|| Ramp::Sun.at(0.0))
+            });
             shine.x = x as f32;
             shine.strength = (1.0 - day.daylight(hour).abs() / 1.5).max(0.0) * 0.8;
         }
@@ -101,14 +114,18 @@ impl Sky {
             let (x, y) = self.place(way, 0.95);
             let lit = day.moonlight();
             disc(f, (x, y), 11 + (lit * 9.0) as i32, |dx, dy| {
-                ((dx + dy) & 1 == 0 && lit > 0.1).then(|| Ramp::Halo.at(0.0))
+                ((dx + dy) & 1 == 0 && lit > 0.1 && seen(x + dx, y + dy))
+                    .then(|| Ramp::Halo.at(0.0))
             });
-            draw_moon(f, plain, (x, y), day.moon);
+            if veil < 0.75 {
+                draw_moon(f, plain, (x, y), day.moon);
+            }
             shine = Shine {
                 x: x as f32,
                 strength: lit * dark,
             };
         }
+        shine.strength *= 1.0 - veil;
         shine
     }
 

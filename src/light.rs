@@ -118,15 +118,46 @@ fn blend(a: &Look, b: &Look, t: f32) -> Look {
     }
 }
 
+/// Clouds take the colour out of the light. `flash` is far lightning.
+#[derive(Clone, Copy, Default)]
+pub struct Gloom {
+    pub clouds: f32,
+    pub thunder: f32,
+    pub flash: f32,
+}
+
+fn overcast(look: &mut Look, g: Gloom) {
+    let dim = 1.0 - g.clouds * 0.2 - g.thunder * 0.16;
+    for c in &mut look.sky {
+        let v = split(*c);
+        let grey = v[0] * 0.3 + v[1] * 0.59 + v[2] * 0.11;
+        let cold = join([grey * 0.84 * dim, grey * 0.92 * dim, grey * dim]);
+        // Dark skies keep more of their blue.
+        let fade = (0.15 + grey / 255.0).min(0.85);
+        *c = mix(mix(*c, cold, g.clouds * fade), 0xcfd8ea, g.flash * 0.3);
+    }
+    for c in &mut look.glint {
+        *c = mix(*c, look.sky[3], g.clouds * 0.35);
+    }
+    for tint in look.tint.iter_mut().chain(&mut look.white) {
+        *tint *= dim;
+    }
+    look.tint[0] *= 1.0 - g.clouds * 0.06;
+    look.grey += g.clouds * 0.2;
+    look.cloud *= 1.0 - g.clouds * 0.12;
+}
+
 /// Every colour in index order for this moment, as 0x00RRGGBB.
-pub fn palette(day: &Day, hour: f32) -> Vec<u32> {
+pub fn palette(day: &Day, hour: f32, gloom: Gloom) -> Vec<u32> {
     let glow = if hour < day.noon() { DAWN } else { DUSK };
     let light = day.daylight(hour);
-    let look = if light < 0.2 {
+    let mut look = if light < 0.2 {
         blend(&NIGHT, &glow, (light + 1.3) / 1.2)
     } else {
         blend(&glow, &DAY, (light - 0.4) / 1.5)
     };
+
+    overcast(&mut look, gloom);
 
     let mut all = art::palette();
     let wither = day.season().wither * 0.9;
@@ -164,7 +195,7 @@ pub fn palette(day: &Day, hour: f32) -> Vec<u32> {
         let tint = if white || fur { look.white } else { look.tint };
         let dim = if fur {
             look.fur
-        } else if Ramp::Cloud.has(i as u8) {
+        } else if Ramp::Cloud.has(i as u8) || Ramp::Storm.has(i as u8) {
             look.cloud
         } else {
             1.0
@@ -186,7 +217,8 @@ mod tests {
 
     #[test]
     fn summer_noon_keeps_the_plain_colours() {
-        assert_eq!(palette(&Day::from_date(2027, 7, 1), 12.5), art::palette());
+        let clear = palette(&Day::from_date(2027, 7, 1), 12.5, Gloom::default());
+        assert_eq!(clear, art::palette());
     }
 
     #[test]
@@ -194,8 +226,8 @@ mod tests {
         for month in [1, 4, 7, 10] {
             let day = Day::from_date(2027, month, 1);
             for minute in 0..24 * 60 {
-                let a = palette(&day, minute as f32 / 60.0);
-                let b = palette(&day, ((minute + 1) % 1440) as f32 / 60.0);
+                let a = palette(&day, minute as f32 / 60.0, Gloom::default());
+                let b = palette(&day, ((minute + 1) % 1440) as f32 / 60.0, Gloom::default());
                 for (a, b) in a.iter().zip(&b) {
                     let (a, b) = (split(*a), split(*b));
                     let step = (0..3).map(|i| (a[i] - b[i]).abs()).fold(0.0, f32::max);

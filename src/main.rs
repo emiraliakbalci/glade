@@ -17,6 +17,7 @@ mod night;
 mod save;
 mod sprites;
 mod trees;
+mod weather;
 mod wheel;
 mod world;
 
@@ -51,6 +52,7 @@ fn main() {
                 "Use: glade [--always | --quit | --autostart on/off | --snapshot FILE.bmp [OPTION=VALUE]...]"
             );
             eprintln!("Options: date=2027-06-21 hour=22.5 seconds=5 mouse=160,150 seed=1 age=7");
+            eprintln!("  weather=2 (1 clear, 2 rain, 3 storm, 4 fog, 5 windy) water=-1 rainbow=1");
             eprintln!("  wheel=100,80 use=TOOL,X,Y (0 rain, 1 seeds, 2 treats, 3 dig, 4 raise)");
             2
         }
@@ -63,6 +65,7 @@ fn snapshot(path: &str, options: &[&str]) -> i32 {
     let (mut seconds, mut hour, mut date, mut mouse) = (5.0, 12.5, (2027, 6, 21), None);
     let (mut seed, mut age, mut wheel) = (1, 0.0, None);
     let mut uses = Vec::new();
+    let (mut weather, mut water, mut haze) = (1, 0.0, 0.0);
     for option in options {
         let (name, value) = option.split_once('=').unwrap_or((option, ""));
         let sign = if name == "date" { '-' } else { ',' };
@@ -73,6 +76,9 @@ fn snapshot(path: &str, options: &[&str]) -> i32 {
             ("mouse", Some([x, y])) => mouse = Some((*x, *y)),
             ("seed", Some([v])) => seed = *v as i32,
             ("age", Some([v])) => age = *v as f64,
+            ("weather", Some([v])) if (0.0..6.0).contains(v) => weather = *v as usize,
+            ("water", Some([v])) => water = *v,
+            ("rainbow", Some([v])) => haze = *v,
             ("wheel", Some([x, y])) => wheel = Some((*x, *y)),
             ("use", Some([t, x, y])) if (0.0..5.0).contains(t) => {
                 uses.push((wheel::TOOLS[*t as usize], *x, *y));
@@ -103,6 +109,8 @@ fn snapshot(path: &str, options: &[&str]) -> i32 {
     for (tool, x, y) in now {
         world.use_tool(tool, x, y);
     }
+    world.set_weather(weather::CHOICES[weather]);
+    world.set_water(water, haze);
     if let Some((x, y)) = wheel {
         world.hold(x, y);
     }
@@ -276,8 +284,6 @@ fn run(always: bool) -> i32 {
         let mut button = desktop::Button::default();
         let mut double = desktop::DoubleClick::default();
         let mut saved = (world.changes, Instant::now());
-        let mut palette = world.palette();
-        let mut palette_hour = world.hour;
         let mut shown_day = day.of_year;
         let mut hidden = false;
         let mut first = true;
@@ -326,6 +332,7 @@ fn run(always: bool) -> i32 {
                     }
                     None => {}
                 }
+                world.choice = weather::CHOICES[desktop::weather_choice()];
                 world.grow(unix_time());
                 if mouse.is_some() {
                     lively_until = now + Duration::from_secs(2);
@@ -346,10 +353,6 @@ fn run(always: bool) -> i32 {
                     wanted_hour(&day, clock),
                     1.0 - (-1.5 * passed).exp(),
                 );
-                if new_day || (world.hour - palette_hour).abs() > 0.005 {
-                    palette = world.palette();
-                    palette_hour = world.hour;
-                }
                 let dt = passed / 2.0;
                 let middle = match (last_mouse, mouse) {
                     (Some((ax, ay)), Some((bx, by))) => Some(((ax + bx) / 2.0, (ay + by) / 2.0)),
@@ -358,6 +361,7 @@ fn run(always: bool) -> i32 {
                 last_mouse = mouse;
                 world.update(dt, middle);
                 world.update(dt, mouse);
+                let palette = world.palette();
                 let frame = world.draw();
                 colours.clear();
                 colours.extend(frame.px.iter().map(|&c| palette[c as usize]));

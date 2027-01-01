@@ -31,6 +31,22 @@ const MENU_PAUSE: usize = 1;
 const MENU_QUIT: usize = 2;
 const MENU_AUTOSTART: usize = 3;
 const MENU_TIMES: usize = 10;
+const MENU_WEATHER: usize = 30;
+
+/// In the order of `weather::CHOICES`.
+const WEATHER: [PCWSTR; 6] = [
+    w!("Own weather"),
+    w!("Clear"),
+    w!("Rain"),
+    w!("Storm"),
+    w!("Fog"),
+    w!("Windy"),
+];
+static WEATHER_CHOICE: AtomicUsize = AtomicUsize::new(0);
+
+pub fn weather_choice() -> usize {
+    WEATHER_CHOICE.load(Ordering::Relaxed)
+}
 
 static PAUSED: AtomicBool = AtomicBool::new(false);
 static TIME_CHOICE: AtomicUsize = AtomicUsize::new(0);
@@ -244,6 +260,14 @@ unsafe fn show_menu(window: HWND) {
             AppendMenuW(menu, MF_STRING | mark, MENU_TIMES + i, *name);
         }
         AppendMenuW(menu, MF_SEPARATOR, 0, null());
+        let weather = CreatePopupMenu();
+        for (i, name) in WEATHER.iter().enumerate() {
+            let mark = if i == weather_choice() { MF_CHECKED } else { 0 };
+            AppendMenuW(weather, MF_STRING | mark, MENU_WEATHER + i, *name);
+        }
+        // The menu cleans up the smaller one inside it.
+        AppendMenuW(menu, MF_POPUP, weather as usize, w!("Weather"));
+        AppendMenuW(menu, MF_SEPARATOR, 0, null());
         AppendMenuW(menu, MF_STRING, MENU_PAUSE, pause);
         let autostart = crate::autostart::is_on();
         let mark = if autostart { MF_CHECKED } else { 0 };
@@ -263,6 +287,9 @@ unsafe fn show_menu(window: HWND) {
                 crate::autostart::set(!autostart);
             }
             MENU_QUIT => PostQuitMessage(0),
+            id if (MENU_WEATHER..MENU_WEATHER + WEATHER.len()).contains(&id) => {
+                WEATHER_CHOICE.store(id - MENU_WEATHER, Ordering::Relaxed);
+            }
             id if (MENU_TIMES..MENU_TIMES + TIMES.len()).contains(&id) => {
                 TIME_CHOICE.store(id - MENU_TIMES, Ordering::Relaxed);
             }

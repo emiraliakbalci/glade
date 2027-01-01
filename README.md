@@ -22,7 +22,9 @@ The tool hangs at your mouse and every click uses it. Pick the middle of the whe
 
 Icons in the way? Double-click an empty part of the desktop to hide them, and again to bring them back. They also come back when you close Glade.
 
-**Early version.** Weather is planned. See [the plan](docs/PLAN.md).
+The forest has its own weather: showers, snow, thunderstorms far behind the hills, morning mist, windy days, and a rainbow when the sun comes back. Animals wait under the trees until the rain is over. After many dry days the grass turns yellow and the pond shrinks, and after a lot of rain it spills over. It always recovers, and you can help: water it, plant trees, or dig ponds that take up extra water.
+
+**Early version.** More settings are planned. See [the plan](docs/PLAN.md).
 
 ## Try it
 
@@ -32,7 +34,7 @@ You need Windows and [Rust](https://rustup.rs).
 cargo run --release
 ```
 
-Glade puts a small pine tree next to the clock. Click it to choose a time of day, pause, start Glade with Windows, or close. Closing brings your own desktop picture back.
+Glade puts a small pine tree next to the clock. Click it to choose a time of day or the weather, pause, start Glade with Windows, or close. Closing brings your own desktop picture back.
 
 | Command | What it does |
 | --- | --- |

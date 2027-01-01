@@ -82,8 +82,14 @@ pub struct Garden {
     pub bumps: Vec<Bump>,
     /// Rain in each strip of ground, from 0.0 to 1.0.
     wet: Vec<f32>,
-    /// Extra water in the big pond.
-    pub pond: f32,
+    /// Extra water in the big pond from the player's cloud.
+    pond: f32,
+    /// Water in the whole ground: -1.0 is parched, 0.0 is fine, 1.0 is soaked.
+    pub water: f32,
+    /// Rain that still stands on the meadow.
+    puddles: f32,
+    /// How yellow the grass is in each strip, without the newest rain.
+    dry: Vec<f32>,
     rain: f32,
     cloud: (f32, f32),
     puffs: Vec<Puff>,
@@ -197,6 +203,9 @@ impl Garden {
             bumps: Vec::new(),
             wet: vec![0.0; (field.w / STRIP) as usize + 2],
             pond: 0.0,
+            water: 0.0,
+            puddles: 0.0,
+            dry: vec![0.0; (field.w / STRIP) as usize + 2],
             rain: 0.0,
             cloud: (field.w / 2.0, field.top - 40.0),
             puffs: Vec::new(),
@@ -208,8 +217,14 @@ impl Garden {
         self.dice = Dice::new(seed + 9000);
     }
 
+    /// When growing was last counted, if it ever was.
+    pub fn clock(&self) -> Option<f64> {
+        (self.clock > 0.0).then_some(self.clock)
+    }
+
     /// Lets time pass up to `now`, also the time while Glade was closed.
-    pub fn grow(&mut self, now: f64, season: &Season) {
+    /// `rained` is how many hours of full rain there were.
+    pub fn grow(&mut self, now: f64, season: &Season, rained: f32) {
         if self.clock == 0.0 {
             self.clock = now;
         }
@@ -218,7 +233,7 @@ impl Garden {
         let hours = passed / 3600.0;
         for p in &mut self.plants {
             // Wet ground helps for up to twelve hours.
-            let helped = hours.min(p.wet * 12.0);
+            let helped = hours.min((p.wet + rained * 2.0) * 12.0);
             p.grown += hours + helped * 1.5;
             p.wet = (p.wet - hours / 12.0).max(0.0);
             p.make(season, false);
@@ -227,15 +242,98 @@ impl Garden {
             *wet = (*wet - hours / 6.0).max(0.0);
         }
         self.pond = (self.pond - hours / 24.0).max(0.0);
+        self.balance(hours, season, rained);
+        let deep = 0.8 + self.water.min(0.0) * 0.35;
         for b in &mut self.bumps {
-            if b.level <= -2 && b.water < 0.8 {
+            if b.level <= -2 && b.water < deep {
                 // Deep hollows reach the water in the ground.
-                b.water += (0.8 - b.water) * (1.0 - (-passed / 30.0).exp());
+                b.water += (deep - b.water) * (1.0 - (-passed / 30.0).exp());
             } else if b.level < 0 {
-                let low = if b.level <= -2 { 0.8 } else { 0.0 };
+                let low = if b.level <= -2 { deep } else { 0.0 };
                 b.water = (b.water - hours / 2.0).max(low);
             }
         }
+    }
+
+    /// The slow way between dry and soaked ground.
+    fn balance(&mut self, hours: f32, season: &Season, rained: f32) {
+        let before = self.water;
+        // In winter it only goes back to normal. Snow does not flood.
+        let (goal, days) = if season.snow > 0.2 {
+            (0.0, 6.0)
+        } else {
+            self.water += rained * 0.6;
+            (-1.0, 5.0)
+        };
+        self.water = goal + (self.water - goal) * (-hours / (days * 24.0)).exp();
+        if hours > 36.0 {
+            // Nobody comes home to a ruined forest.
+            self.water = self.water.clamp(before.min(-0.35), before.max(0.45));
+        }
+        self.water = self.water.clamp(-1.0, 1.0);
+        let dry = if season.snow > 0.2 {
+            0.0
+        } else {
+            ((-self.water - 0.25) / 0.5).clamp(0.0, 1.0)
+        };
+        for (i, strip) in self.dry.iter_mut().enumerate() {
+            // Trees and bushes keep the ground around them green.
+            let x = i as f32 * STRIP;
+            let shade = self.plants.iter().filter(|p| p.kind != Kind::Flowers);
+            let shade: f32 = shade
+                .map(|p| p.size() * (1.0 - (p.x - x).abs() / 30.0).max(0.0))
+                .sum();
+            *strip = (dry - shade * 0.9).max(0.0);
+        }
+    }
+
+    /// How far the water stands over the meadow. Ponds that the player dug
+    /// take up a part of it.
+    pub fn flood(&self) -> f32 {
+        let dug = self.bumps.iter().filter(|b| b.level <= -2).count().min(3);
+        ((self.water - 0.3 - dug as f32 * 0.12) / 0.5).clamp(0.0, 1.0)
+    }
+
+    /// How far the forest is from being well, from 0.0 to 1.0.
+    pub fn hard(&self) -> f32 {
+        let dry = self.dry.iter().sum::<f32>() / self.dry.len() as f32;
+        dry.max(self.flood())
+    }
+
+    /// Size of the big pond right now.
+    pub fn pond_size(&self) -> (f32, f32) {
+        let (_, _, rx, ry) = self.field.pond;
+        let flood = self.flood();
+        let low = ((-self.water - 0.1) / 0.9).clamp(0.0, 1.0) * (1.0 - self.pond);
+        (
+            rx + self.pond * 3.5 + flood * 13.0 - low * 15.0,
+            ry + self.pond * 1.4 + flood * 2.2 - low * 3.2,
+        )
+    }
+
+    /// Small puddles: middle and size.
+    pub fn puddles(&self) -> Vec<((f32, f32), (f32, f32))> {
+        let full = self.puddles.max(self.flood());
+        let f = &self.field;
+        let all = (0..(f.w / 36.0) as i32).filter_map(|i| {
+            let x = f.w * hash(i, 420);
+            let y = f.top + 4.0 + (f.bottom - f.top - 8.0) * hash(i, 421);
+            let size = (full * 1.5 - hash(i, 422) * 0.5).clamp(0.0, 1.0);
+            let free = !self.in_water(x, y) && self.height(x, y) == 0.0;
+            (size > 0.1 && free).then_some(((x, y), (size * 12.0, size * 2.2)))
+        });
+        all.collect()
+    }
+
+    /// True while the player's own cloud rains.
+    pub fn is_raining(&self) -> bool {
+        self.rain > 0.0
+    }
+
+    /// Dry places for animals.
+    pub fn shelters(&self) -> impl Iterator<Item = (f32, f32)> {
+        let big = |p: &&Plant| p.kind != Kind::Flowers && p.size() > 0.4;
+        self.plants.iter().filter(big).map(|p| (p.x, p.y))
     }
 
     /// Dresses all plants for another season or day.
@@ -245,11 +343,13 @@ impl Garden {
         }
     }
 
-    /// `carried` is the mouse while it carries the rain cloud.
+    /// `carried` is the mouse while it carries the rain cloud. `rain` and
+    /// `gale` are the weather.
     pub fn update(
         &mut self,
         dt: f32,
         time: f32,
+        (rain, gale): (f32, f32),
         mouse: Option<(f32, f32)>,
         carried: Option<(f32, f32)>,
     ) {
@@ -258,8 +358,25 @@ impl Garden {
             self.cloud.0 += (mx - self.cloud.0) * follow;
             self.cloud.1 += (my - 9.0 - self.cloud.1) * follow;
         }
+        if rain > 0.05 {
+            for wet in &mut self.wet {
+                if *wet < 0.7 {
+                    *wet += rain * dt / 200.0;
+                }
+            }
+            for p in &mut self.plants {
+                p.wet = (p.wet + rain * dt / 120.0).min(1.0);
+            }
+            for b in self.bumps.iter_mut().filter(|b| b.level < 0) {
+                b.water = (b.water + rain * dt / 120.0).min(1.0);
+            }
+            self.puddles = (self.puddles + rain * dt / 240.0).min(1.0);
+        } else {
+            self.puddles = (self.puddles - dt / 1500.0).max(0.0);
+        }
         if self.rain > 0.0 {
             self.rain -= dt;
+            self.water = (self.water + dt / 300.0 * 0.6).min(self.water.max(0.2));
             let x = self.cloud.0;
             for (i, wet) in self.wet.iter_mut().enumerate() {
                 let far = ((i as f32 * STRIP) - x).abs();
@@ -282,7 +399,7 @@ impl Garden {
         }
         for p in &mut self.plants {
             for b in &mut p.blades {
-                b.bend(dt, time, mouse);
+                b.bend(dt, time, gale, mouse);
             }
         }
         for p in &mut self.puffs {
@@ -460,16 +577,26 @@ impl Garden {
 
     /// How much rain this spot got, from 0.0 to 1.0.
     pub fn wet(&self, x: f32) -> f32 {
-        let at = (x / STRIP).clamp(0.0, self.wet.len() as f32 - 1.001);
-        let (i, part) = (at as usize, at.fract());
-        self.wet[i] + (self.wet[i + 1] - self.wet[i]) * part
+        between(&self.wet, x)
     }
 
-    /// Greener grass after rain, or fresh snow in winter.
+    /// The same, but below zero where the grass is yellow.
+    pub fn green(&self, x: f32) -> f32 {
+        let wet = self.wet(x);
+        let dry = between(&self.dry, x) * 0.9 - wet * 1.3;
+        if dry > 0.0 { -dry } else { wet }
+    }
+
+    /// Greener grass after rain, yellow grass in dry weeks, or fresh snow in
+    /// winter.
     pub fn draw_wet_ground(&self, f: &mut Canvas, snowing: bool) {
         for x in 0..f.w {
-            let wet = self.wet(x as f32);
-            if wet < 0.02 {
+            let wet = if snowing {
+                self.wet(x as f32)
+            } else {
+                self.green(x as f32)
+            };
+            if wet.abs() < 0.02 {
                 continue;
             }
             for y in self.field.top as i32 - 12..f.h {
@@ -485,6 +612,8 @@ impl Garden {
                     }
                 } else if hash(x, y + 500) < wet * 0.85 {
                     f.px[i] = Ramp::Lush.nth(step);
+                } else if hash(x >> 1, y + 501) < -wet {
+                    f.px[i] = Ramp::Dry.nth(step);
                 }
             }
         }
@@ -521,6 +650,8 @@ impl Garden {
                     Ramp::Snow.at(light)
                 } else if !snowing && hash(x, y + 500) < wet * 0.85 {
                     Ramp::Lush.at(light)
+                } else if hash(x >> 1, y + 501) < -self.green(x as f32) {
+                    Ramp::Dry.at(light)
                 } else {
                     Ramp::Meadow.at(light.max(0.0))
                 };
@@ -583,11 +714,6 @@ impl Garden {
         }
     }
 
-    #[cfg(test)]
-    pub fn is_raining(&self) -> bool {
-        self.rain > 0.0
-    }
-
     /// The cloud, its rain or snow, and flying earth.
     pub fn draw_air(&self, f: &mut Canvas, time: f32, cloud: &Canvas, shown: bool, snowing: bool) {
         for p in &self.puffs {
@@ -635,6 +761,7 @@ impl Garden {
         let f = &self.field;
         let _ = writeln!(out, "time {:.0}", self.clock);
         let _ = writeln!(out, "pond {:.3}", self.pond);
+        let _ = writeln!(out, "water {:.4} {:.3}", self.water, self.puddles);
         let _ = write!(out, "rain");
         for wet in &self.wet {
             let _ = write!(out, " {wet:.2}");
@@ -674,6 +801,10 @@ impl Garden {
         match (first, n.as_slice()) {
             ("time", [t]) if *t > 0.0 => self.clock = *t,
             ("pond", [v]) => self.pond = v.clamp(0.0, 1.0) as f32,
+            ("water", [all, puddles]) => {
+                self.water = all.clamp(-1.0, 1.0) as f32;
+                self.puddles = puddles.clamp(0.0, 1.0) as f32;
+            }
             ("rain", all) if !all.is_empty() => {
                 let last = self.wet.len() - 1;
                 for (i, wet) in self.wet.iter_mut().enumerate() {
@@ -704,6 +835,13 @@ impl Garden {
     }
 }
 
+/// The value at `x` in a row of strips.
+fn between(strips: &[f32], x: f32) -> f32 {
+    let at = (x / STRIP).clamp(0.0, strips.len() as f32 - 1.001);
+    let (i, part) = (at as usize, at.fract());
+    strips[i] + (strips[i + 1] - strips[i]) * part
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -724,7 +862,7 @@ mod tests {
 
     fn with(kind: Kind) -> Garden {
         let mut g = Garden::new(FIELD, 1);
-        g.grow(1000.0, &summer());
+        g.grow(1000.0, &summer(), 0.0);
         g.add(kind, (80.0, 150.0), 5, 0.0, 0.0, &summer());
         g
     }
@@ -734,16 +872,16 @@ mod tests {
         for kind in [Kind::Pine, Kind::Oak] {
             let mut g = with(kind);
             assert_eq!(g.plants[0].size(), 0.0);
-            g.grow(1060.0, &summer());
+            g.grow(1060.0, &summer(), 0.0);
             assert!(g.plants[0].is_sprout());
-            g.grow(1000.0 + DAY, &summer());
+            g.grow(1000.0 + DAY, &summer(), 0.0);
             assert!((0.35..0.5).contains(&g.plants[0].size()));
             assert!(g.plants[0].tree.is_some());
-            g.grow(1000.0 + 7.1 * DAY, &summer());
+            g.grow(1000.0 + 7.1 * DAY, &summer(), 0.0);
             assert_eq!(g.plants[0].size(), 1.0);
         }
         let mut g = with(Kind::Flowers);
-        g.grow(1000.0 + 1800.0, &summer());
+        g.grow(1000.0 + 1800.0, &summer(), 0.0);
         assert!(g.plants[0].blades.iter().any(|b| b.flower.is_some()));
     }
 
@@ -757,13 +895,13 @@ mod tests {
         }
         wet.start_rain(84.0, 100.0, false);
         for _ in 0..30 * 11 {
-            wet.update(1.0 / 30.0, 0.0, None, None);
+            wet.update(1.0 / 30.0, 0.0, (0.0, 0.0), None, None);
         }
         assert!(!wet.is_raining());
         assert!(wet.bumps[0].water > 0.9 && dry.bumps[0].water == 0.0);
         assert!(wet.wet(84.0) > 0.9 && wet.wet(200.0) == 0.0);
-        dry.grow(1000.0 + DAY / 2.0, &summer());
-        wet.grow(1000.0 + DAY / 2.0, &summer());
+        dry.grow(1000.0 + DAY / 2.0, &summer(), 0.0);
+        wet.grow(1000.0 + DAY / 2.0, &summer(), 0.0);
         assert!(wet.plants[0].size() > dry.plants[0].size() + 0.05);
         // The puddle dries up again, and so does the ground.
         assert!(wet.bumps[0].water == 0.0 && wet.wet(84.0) == 0.0);
@@ -793,14 +931,62 @@ mod tests {
     fn every_spot_gets_deeper_and_fills_with_water() {
         for (x, y) in [(60.0, 110.0), (60.0, 145.0), (60.0, 172.0), (1.0, 161.0)] {
             let mut g = Garden::new(FIELD, 3);
-            g.grow(1000.0, &summer());
+            g.grow(1000.0, &summer(), 0.0);
             for _ in 0..3 {
                 assert!(g.dig(x, y));
             }
             assert_eq!((g.bumps.len(), g.bumps[0].level), (1, -3));
             assert_eq!(g.pools().len(), 1);
-            g.grow(1060.0, &summer());
+            g.grow(1060.0, &summer(), 0.0);
             assert!(g.bumps[0].water > 0.6);
+        }
+    }
+
+    #[test]
+    fn dry_weeks_and_wet_weeks_come_and_go() {
+        let hour = 3600.0;
+        let mut g = Garden::new(FIELD, 3);
+        g.grow(1000.0, &summer(), 0.0);
+        g.add(Kind::Oak, (80.0, 150.0), 5, 200.0, 0.0, &summer());
+        let normal = g.pond_size();
+        let mut now = 1000.0;
+        let mut days = |g: &mut Garden, n: i32, rained: f32| {
+            for _ in 0..n * 24 {
+                now += hour;
+                g.grow(now, &summer(), rained / 24.0);
+            }
+        };
+        days(&mut g, 1, 0.0);
+        assert!(g.hard() < 0.05, "one dry day is nothing");
+        days(&mut g, 5, 0.0);
+        assert!(g.hard() > 0.3 && g.pond_size().0 < normal.0 - 5.0);
+        // A big tree keeps its own ground green, and the cloud helps.
+        assert!(g.green(80.0) > -0.05 && g.green(160.0) < -0.3);
+        g.start_rain(160.0, 90.0, false);
+        for _ in 0..30 * 11 {
+            g.update(1.0 / 30.0, 0.0, (0.0, 0.0), None, None);
+        }
+        assert!(g.green(160.0) > 0.0);
+        // A wet week: the pond spills over, unless there are dug ponds.
+        days(&mut g, 5, 0.75);
+        let flood = g.flood();
+        assert!(flood > 0.4 && g.pond_size().0 > normal.0 + 5.0);
+        assert!(!g.puddles().is_empty());
+        g.dig(40.0, 150.0);
+        g.dig(40.0, 150.0);
+        assert!(g.flood() < flood - 0.1);
+        // And back to normal by itself.
+        days(&mut g, 3, 0.1);
+        assert!(g.flood() == 0.0);
+    }
+
+    #[test]
+    fn a_long_break_is_kind() {
+        for rained in [0.0, 30.0] {
+            let mut g = Garden::new(FIELD, 3);
+            g.grow(1000.0, &summer(), 0.0);
+            g.grow(1000.0 + 30.0 * DAY, &summer(), rained);
+            assert!(g.hard() < 0.35, "{}", g.hard());
         }
     }
 
@@ -821,7 +1007,7 @@ mod tests {
     #[test]
     fn saving_keeps_everything_and_survives_damage() {
         let mut g = Garden::new(FIELD, 4);
-        g.grow(5000.0, &summer());
+        g.grow(5000.0, &summer(), 0.0);
         for i in 0..12 {
             g.plant(
                 20.0 + i as f32 * 11.0,
@@ -832,8 +1018,8 @@ mod tests {
         g.dig(100.0, 158.0);
         g.raise(30.0, 135.0);
         g.start_rain(50.0, 100.0, false);
-        g.update(0.05, 0.0, None, None);
-        g.grow(9000.0, &summer());
+        g.update(0.05, 0.0, (0.0, 0.0), None, None);
+        g.grow(9000.0, &summer(), 0.0);
         let mut text = String::new();
         g.save(&mut text);
 
