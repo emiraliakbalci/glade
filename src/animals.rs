@@ -40,6 +40,8 @@ impl Place {
 pub struct Mood {
     pub dark: f32,
     pub snow: f32,
+    /// Around sunset, when the fox comes.
+    pub evening: bool,
 }
 
 /// The mouse as the animals see it.
@@ -80,6 +82,9 @@ enum Kind {
     Rabbit,
     Deer,
     Bird,
+    Fox,
+    Cat,
+    Dog,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -94,7 +99,38 @@ enum Act {
     Sleep,
     /// Being petted.
     Enjoy,
+    /// A nap, or lying down tired.
+    Rest,
 }
+
+/// A plan that takes more than one step.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Mission {
+    None,
+    /// The dog runs after the mouse.
+    Chase,
+    /// The dog runs to the stick.
+    Fetch,
+    /// The dog brings the stick back.
+    Return,
+    /// The cat sneaks up on this spot.
+    Stalk(f32, f32),
+    Crouch(f32, f32),
+    Pounce,
+}
+
+/// The stick that the dog plays with.
+struct Stick {
+    from: (f32, f32),
+    to: (f32, f32),
+    /// Seconds in the air.
+    gone: f32,
+    held: bool,
+    /// Seconds on the ground.
+    age: f32,
+}
+
+const THROW: f32 = 0.9;
 
 struct Flight {
     from: (f32, f32, f32),
@@ -126,6 +162,9 @@ struct Animal {
     bed: Option<usize>,
     clock: f32,
     heart: f32,
+    mission: Mission,
+    /// Breath left for running after things, from 0.0 to 1.0.
+    breath: f32,
 }
 
 struct Track {
@@ -152,7 +191,10 @@ pub struct Life {
     dice: Dice,
     animals: Vec<Animal>,
     /// How much each kind trusts the mouse, from 0.0 to 1.0.
-    trust: [f32; 3],
+    trust: [f32; 6],
+    stick: Option<Stick>,
+    /// Small things a cat could sneak up on.
+    prey: Vec<(f32, f32)>,
     /// How many animals the forest would like to have now.
     wanted: usize,
     until_change: f32,
@@ -174,7 +216,10 @@ impl Life {
         Self {
             dice: Dice::new(1),
             animals: Vec::new(),
-            trust: [0.0; 3],
+            // Cats and dogs already know people.
+            trust: [0.0, 0.0, 0.0, 0.0, 0.3, 0.45],
+            stick: None,
+            prey: Vec::new(),
             wanted: 0,
             until_change: f32::INFINITY,
             until_visit: f32::INFINITY,
@@ -201,7 +246,14 @@ impl Life {
                 if mood.snow > 0.3 && bed == 2 {
                     continue;
                 }
-                let kind = if bed == 0 { Kind::Deer } else { Kind::Rabbit };
+                if bed == 3 && !life.dice.chance(0.4) {
+                    continue;
+                }
+                let kind = match bed {
+                    0 => Kind::Deer,
+                    3 => Kind::Fox,
+                    _ => Kind::Rabbit,
+                };
                 let mut a = life.make(kind, spot.0, spot.1);
                 a.bed = Some(bed);
                 a.act = Act::Sleep;
@@ -209,7 +261,13 @@ impl Life {
                 life.animals.push(a);
             }
         } else {
-            for kind in [Kind::Rabbit, Kind::Deer] {
+            let pick = life.dice.roll(0.0, 1.0);
+            let other = match pick {
+                _ if pick < 0.4 => Kind::Dog,
+                _ if pick < 0.7 => Kind::Cat,
+                _ => Kind::Deer,
+            };
+            for kind in [Kind::Rabbit, other] {
                 let (x, y) = life.free_spot(place);
                 let mut a = life.make(kind, x, y);
                 a.act = Act::Eat;
@@ -239,6 +297,8 @@ impl Life {
             bed: None,
             clock: self.dice.roll(0.0, 10.0),
             heart: 0.0,
+            mission: Mission::None,
+            breath: 1.0,
         }
     }
 
@@ -253,23 +313,69 @@ impl Life {
         (place.w * 0.3, place.bottom)
     }
 
-    pub fn update(&mut self, dt: f32, place: &Place, mood: Mood, hand: &Hand) {
+    /// `butterflies` are the ones a cat could try to catch.
+    pub fn update(
+        &mut self,
+        dt: f32,
+        place: &Place,
+        mood: Mood,
+        hand: &Hand,
+        butterflies: &[(f32, f32)],
+    ) {
         self.visits(dt, place, mood);
         let mut startled_birds = false;
         self.beds = self.animals.iter().filter_map(|a| a.bed).collect();
+        let hunters: Vec<_> = self
+            .animals
+            .iter()
+            .map(|a| (a.kind, a.x, a.y, a.act == Act::Run))
+            .collect();
+        self.prey.clear();
+        self.prey.extend(butterflies);
+        let birds = self.animals.iter().filter(|a| a.sits_on_ground());
+        self.prey.extend(birds.map(|a| (a.x, a.y)));
+        if let Some(stick) = &mut self.stick {
+            stick.gone += dt;
+            if stick.gone > THROW && !stick.held {
+                stick.age += dt;
+            }
+            if stick.age > 20.0 {
+                self.stick = None;
+            }
+        }
         let mut animals = std::mem::take(&mut self.animals);
         for a in &mut animals {
             a.clock += dt;
             a.stay -= dt;
             a.heart -= dt;
-            let fled = self.notice(a, dt, place, hand);
+            let mut fled = self.notice(a, dt, place, hand);
+            for &(kind, x, y, fast) in &hunters {
+                let far = (a.x - x).hypot(a.y - y);
+                if a.sits_on_ground() {
+                    let close = match kind {
+                        Kind::Dog => fast && far < 26.0,
+                        Kind::Cat => fast && far < 22.0,
+                        _ => false,
+                    };
+                    if close {
+                        self.fly_away(a, place);
+                        fled = true;
+                    }
+                } else if a.kind == Kind::Rabbit
+                    && kind == Kind::Fox
+                    && far < 38.0
+                    && !matches!(a.act, Act::Sleep | Act::Run | Act::Enjoy)
+                {
+                    self.run_from(a, x, place);
+                }
+            }
             startled_birds |= fled && a.kind == Kind::Bird;
             self.act(a, dt, place, mood, hand);
         }
         // When one bird flies up, the others follow.
         if startled_birds {
             for a in &mut animals {
-                if a.kind == Kind::Bird && a.act != Act::Fly {
+                if a.sits_on_ground() {
                     self.fly_away(a, place);
                 }
             }
@@ -346,6 +452,14 @@ impl Life {
         if self.animals.len() >= self.wanted {
             return;
         }
+        // The fox comes in the evening. Cat and dog drop by on any day.
+        let fox = if mood.evening { 0.4 } else { 0.03 };
+        for (kind, part) in [(Kind::Fox, fox), (Kind::Dog, 0.18), (Kind::Cat, 0.18)] {
+            if self.count(kind) == 0 && self.dice.chance(part) {
+                self.walk_in(kind, place);
+                return;
+            }
+        }
         let room = self.wanted - self.animals.len();
         let pick = self.dice.roll(0.0, 1.0);
         if pick < 0.35 && self.count(Kind::Bird) == 0 && mood.dark < 0.1 {
@@ -400,16 +514,19 @@ impl Life {
             Kind::Deer => 11.0,
             Kind::Rabbit => 6.0,
             Kind::Bird => 4.0,
+            Kind::Fox | Kind::Cat | Kind::Dog => 7.0,
         };
+        let busy = matches!(a.mission, Mission::Fetch | Mission::Return);
         let far = hand.distance(a.x, a.y - a.z - body);
         let trust = self.trust[a.kind as usize];
-        if far.is_infinite() || matches!(a.act, Act::Run | Act::Fly) {
+        if far.is_infinite() || busy || matches!(a.act, Act::Run | Act::Fly) {
             return false;
         }
         let touching = far < body + 3.0;
         // A hand that moves gently over a friend is petting it.
         if touching && trust > 0.5 && hand.speed < 110.0 && a.act != Act::Sleep {
             if hand.speed > 4.0 {
+                a.mission = Mission::None;
                 a.act = Act::Enjoy;
                 a.wait = 1.6;
                 self.trust[a.kind as usize] = (trust + dt * 0.03).min(1.0);
@@ -424,9 +541,24 @@ impl Life {
             return false;
         }
 
+        if a.kind == Kind::Dog {
+            // A dog is never afraid: a fast mouse is an invitation.
+            if hand.speed > 45.0 && far < 95.0 && a.breath > 0.4 && !a.leaving {
+                a.mission = Mission::Chase;
+                a.stay = a.stay.max(25.0);
+            }
+            if far < 55.0 && hand.calm > 0.5 {
+                self.trust[a.kind as usize] = (trust + dt / 15.0).min(1.0);
+                a.stay = a.stay.max(15.0);
+            }
+            return false;
+        }
+
         let shy = 1.0 - trust * 0.8;
         let scared = if a.act == Act::Sleep {
             hand.speed > 200.0 && far < 24.0 * shy
+        } else if a.kind == Kind::Cat {
+            hand.speed > 130.0 && far < 30.0 * shy
         } else {
             (hand.speed > 110.0 && far < 46.0 * shy)
                 || (hand.speed > 40.0 && far < 24.0 * shy)
@@ -439,7 +571,8 @@ impl Life {
         }
         if hand.calm > 0.5 && far < 55.0 {
             // Sitting quietly together is how they learn.
-            self.trust[a.kind as usize] = (trust + dt / 60.0).min(1.0);
+            let patience = if a.kind == Kind::Cat { 25.0 } else { 60.0 };
+            self.trust[a.kind as usize] = (trust + dt / patience).min(1.0);
             a.stay = a.stay.max(15.0);
         }
         false
@@ -451,6 +584,11 @@ impl Life {
             return;
         }
         let from = hand.at.map_or(a.x, |p| p.0);
+        self.run_from(a, from, place);
+    }
+
+    fn run_from(&mut self, a: &mut Animal, from: f32, place: &Place) {
+        a.mission = Mission::None;
         let side = if a.x < from { -1.0 } else { 1.0 };
         let run = self.dice.roll(60.0, 110.0);
         let y = (a.y + self.dice.roll(-10.0, 10.0)).clamp(place.top, place.bottom);
@@ -458,6 +596,7 @@ impl Life {
         // Running out of the picture means leaving for now.
         a.leaving = x < 4.0 || x > place.w - 4.0;
         let x = if a.leaving { x + side * 30.0 } else { x };
+        let y = if place.in_pond(x, y) { place.bottom } else { y };
         go(a, (x, y), Act::Run);
     }
 
@@ -470,6 +609,10 @@ impl Life {
     }
 
     fn act(&mut self, a: &mut Animal, dt: f32, place: &Place, mood: Mood, hand: &Hand) {
+        if a.mission != Mission::None {
+            self.follow_plan(a, dt, place, mood, hand);
+            return;
+        }
         match a.act {
             Act::Fly => {
                 let Some(f) = &mut a.flight else {
@@ -531,6 +674,13 @@ impl Life {
             (Kind::Rabbit, false) => (30.0, 0.34, 0.45, 3.0),
             (Kind::Rabbit, true) => (78.0, 0.28, 0.0, 5.0),
             (Kind::Bird, _) => (24.0, 0.18, 0.3, 2.0),
+            (Kind::Fox, false) => (17.0, 0.0, 0.0, 0.0),
+            (Kind::Fox, true) => (72.0, 0.34, 0.0, 3.0),
+            (Kind::Cat, false) if a.mission != Mission::None => (8.0, 0.0, 0.0, 0.0),
+            (Kind::Cat, false) => (13.0, 0.0, 0.0, 0.0),
+            (Kind::Cat, true) => (76.0, 0.36, 0.0, 5.0),
+            (Kind::Dog, false) => (20.0, 0.0, 0.0, 0.0),
+            (Kind::Dog, true) => (74.0, 0.3, 0.0, 3.0),
         };
         let mut step = speed * dt;
         if hop > 0.0 {
@@ -589,7 +739,13 @@ impl Life {
             a.bed = None;
         }
         if night && !a.owl {
-            let beds = if a.kind == Kind::Deer { 0..1 } else { 1..3 };
+            let beds = match a.kind {
+                Kind::Deer => 0..1,
+                Kind::Rabbit => 1..3,
+                Kind::Fox => 3..4,
+                // Cat and dog go home.
+                _ => 0..0,
+            };
 
             let bed = a
                 .bed
@@ -614,11 +770,25 @@ impl Life {
             return;
         }
 
+        if a.kind == Kind::Cat && self.dice.chance(0.3) {
+            let near = |p: &&(f32, f32)| {
+                let far = (p.0 - a.x).hypot(p.1 - a.y);
+                (30.0..140.0).contains(&far) && p.0 > 10.0 && p.0 < place.w - 10.0
+            };
+            if let Some(&(x, y)) = self.prey.iter().find(near) {
+                let y = y.clamp(place.top, place.bottom);
+                if !place.in_pond(x, y) {
+                    a.mission = Mission::Stalk(x, y);
+                    return;
+                }
+            }
+        }
         let trust = self.trust[a.kind as usize];
         if let Some((mx, my)) = hand.at {
             let far = hand.distance(a.x, a.y - 6.0);
             let gap = 5.0 + (1.0 - trust) * 30.0;
-            if hand.calm > 2.0 && far < 110.0 && far > gap + 6.0 && self.dice.chance(0.65) {
+            let patient = if a.kind == Kind::Dog { 0.2 } else { 2.0 };
+            if hand.calm > patient && far < 110.0 && far > gap + 6.0 && self.dice.chance(0.65) {
                 // Curious: come a part of the way, then look.
                 let feet = (my + 6.0).clamp(place.top, place.bottom);
                 let side = if a.x < mx { -1.0 } else { 1.0 };
@@ -638,6 +808,12 @@ impl Life {
             }
         }
 
+        let naps = matches!(a.kind, Kind::Fox | Kind::Cat | Kind::Dog);
+        if naps && self.dice.chance(0.14) {
+            a.act = Act::Rest;
+            a.wait = self.dice.roll(10.0, 26.0);
+            return;
+        }
         let pick = self.dice.roll(0.0, 1.0);
         if pick < 0.42 {
             a.act = Act::Eat;
@@ -664,6 +840,174 @@ impl Life {
             } else {
                 go(a, (x, y), Act::Walk);
             }
+        }
+    }
+
+    /// Throws the stick when the dog is close to this click.
+    pub fn click(&mut self, x: f32, y: f32, place: &Place) {
+        let held = self.stick.as_ref().is_some_and(|s| s.held);
+        let dog = self.animals.iter_mut().find(|a| a.kind == Kind::Dog);
+        let Some(dog) = dog else { return };
+        let far = (dog.x - x).hypot(dog.y - 7.0 - y);
+        if held || dog.leaving || far > 60.0 {
+            return;
+        }
+        // Towards the side with more room, so that it is a real run.
+        let side = if x < place.w / 2.0 { 1.0 } else { -1.0 };
+        let reach = self.dice.roll(60.0, 120.0);
+        let to_x = (x + side * reach).clamp(12.0, place.w - 12.0);
+        let to_y = self.dice.roll(place.top, place.bottom);
+        let to_y = if place.in_pond(to_x, to_y) {
+            place.bottom
+        } else {
+            to_y
+        };
+        self.stick = Some(Stick {
+            from: (x, y),
+            to: (to_x, to_y),
+            gone: 0.0,
+            held: false,
+            age: 0.0,
+        });
+        dog.mission = Mission::Fetch;
+        dog.z = 0.0;
+        dog.stay = dog.stay.max(40.0);
+    }
+
+    /// Where a cat is jumping right now.
+    pub fn pounce(&self) -> Option<(f32, f32)> {
+        let cat = self.animals.iter().find(|a| a.mission == Mission::Pounce);
+        cat.map(|a| (a.x, a.y))
+    }
+
+    /// Goes on with a plan. Returns to normal life when it is done.
+    fn follow_plan(&mut self, a: &mut Animal, dt: f32, place: &Place, mood: Mood, hand: &Hand) {
+        let feet = |x: f32, y: f32| {
+            let x = x.clamp(8.0, place.w - 8.0);
+            let y = (y + 7.0).clamp(place.top, place.bottom);
+            (x, if place.in_pond(x, y) { place.bottom } else { y })
+        };
+        // Goes to the goal, and tells when it is there.
+        let travel = |life: &mut Self, a: &mut Animal, goal: (f32, f32), act: Act| {
+            a.goal = goal;
+            a.act = act;
+            a.wait = 60.0;
+            life.travel(a, dt, place, mood);
+            a.act != act
+        };
+        let done = |a: &mut Animal, act: Act, wait: f32| {
+            a.mission = Mission::None;
+            a.z = 0.0;
+            a.act = act;
+            a.wait = wait;
+        };
+        match a.mission {
+            Mission::None => {}
+            Mission::Chase => {
+                a.breath -= dt / 12.0;
+                let Some((mx, my)) = hand.at else {
+                    done(a, Act::Look, 2.0);
+                    return;
+                };
+                if a.breath <= 0.0 {
+                    // Out of breath: lie down and rest.
+                    done(a, Act::Rest, 9.0);
+                    a.breath = 1.0;
+                    return;
+                }
+                if hand.calm > 0.6 {
+                    done(a, Act::Stand, 0.6);
+                    return;
+                }
+                if travel(self, a, feet(mx, my), Act::Run) {
+                    // Right below the mouse: jump up at it.
+                    a.act = Act::Run;
+                    a.z = (a.clock * 9.0).sin().abs() * 7.0;
+                }
+            }
+            Mission::Fetch => {
+                let Some((to, landed)) = self.stick.as_ref().map(|s| (s.to, s.gone > THROW)) else {
+                    done(a, Act::Look, 1.0);
+                    return;
+                };
+                if travel(self, a, to, Act::Run)
+                    && landed
+                    && let Some(stick) = &mut self.stick
+                {
+                    stick.held = true;
+                    a.mission = Mission::Return;
+                }
+            }
+            Mission::Return => {
+                let Some(from) = self.stick.as_ref().map(|s| s.from) else {
+                    done(a, Act::Look, 1.0);
+                    return;
+                };
+                let (x, y) = hand.at.unwrap_or(from);
+                let (x, y) = feet(x, y);
+                let side = if a.x < x { -1.0 } else { 1.0 };
+                let goal = feet(x + side * 11.0, y - 7.0);
+                if travel(self, a, goal, Act::Run) || (a.x - goal.0).hypot(a.y - goal.1) < 3.0 {
+                    a.left = side > 0.0;
+                    let spot = (a.x - side * 9.0, a.y);
+                    if let Some(stick) = &mut self.stick {
+                        stick.held = false;
+                        stick.to = spot;
+                    }
+                    let trust = &mut self.trust[a.kind as usize];
+                    *trust = (*trust + 0.1).min(1.0);
+                    let (x, y) = (a.x, a.y - 15.0);
+                    self.hearts.push(Heart { x, y, age: 0.0 });
+                    done(a, Act::Stand, 5.0);
+                }
+            }
+            Mission::Stalk(x, y) => {
+                let side = if a.x < x { -1.0 } else { 1.0 };
+                let (gx, gy) = (x + side * 26.0, y);
+                let goal = feet(gx, gy - 7.0);
+                if travel(self, a, goal, Act::Walk) {
+                    a.left = side > 0.0;
+                    a.wait = self.dice.roll(0.9, 1.8);
+                    a.mission = Mission::Crouch(x, y);
+                }
+            }
+            Mission::Crouch(x, y) => {
+                a.wait -= dt;
+                if a.wait <= 0.0 {
+                    go(a, (x, y), Act::Run);
+                    a.mission = Mission::Pounce;
+                }
+            }
+            Mission::Pounce => {
+                if travel(self, a, a.goal, Act::Run) {
+                    done(a, Act::Look, 2.5);
+                }
+            }
+        }
+    }
+
+    pub fn draw_stick(&self, f: &mut Canvas) {
+        let Some(stick) = &self.stick else { return };
+        let dark = Ramp::BigTrunk.nth(0);
+        let light = Ramp::BigTrunk.nth(2);
+        if stick.held {
+            let dog = self.animals.iter().find(|a| a.kind == Kind::Dog);
+            let Some(a) = dog else { return };
+            let side = if a.left { -1.0 } else { 1.0 };
+            let (x, y) = ((a.x + side * 4.0).round() as i32, (a.y - a.z) as i32 - 5);
+            for dx in -4..=4 {
+                f.set(x + dx, y, if dx > 2 { light } else { dark });
+            }
+            return;
+        }
+        let t = (stick.gone / THROW).min(1.0);
+        let x = stick.from.0 + (stick.to.0 - stick.from.0) * t;
+        let y = stick.from.1 + (stick.to.1 - stick.from.1) * t - (t * PI).sin() * 24.0;
+        let turn = if t < 1.0 { (t * 14.0) as i32 % 4 } else { 0 };
+        let (dx, dy) = [(1, 0), (1, 1), (0, 1), (1, -1)][turn as usize];
+        for k in -2..=2 {
+            let c = if k == 2 { light } else { dark };
+            f.set(x as i32 + dx * k, y as i32 + dy * k, c);
         }
     }
 
@@ -716,6 +1060,7 @@ impl Life {
                 (Kind::Rabbit, Act::Sleep) => (7.0, 6.0),
                 (Kind::Rabbit, _) => (5.0, 4.0),
                 (Kind::Bird, _) => (3.0, 3.0),
+                _ => (7.0, 4.0),
             };
             let (dx, dy) = ((x as f32 - a.x).abs(), y as f32 - a.y);
             a.z < 1.0 && dx < wide && (-1.0..deep).contains(&dy)
@@ -791,9 +1136,13 @@ impl Life {
             Kind::Rabbit => Ramp::Rabbit,
             Kind::Bird if a.look % 2 == 0 => Ramp::BlueBird,
             Kind::Bird => Ramp::Robin,
+            Kind::Fox => Ramp::Fox,
+            Kind::Cat => Ramp::Cat,
+            Kind::Dog => Ramp::Dog,
         };
         let blink = (a.clock + a.look as f32).rem_euclid(3.7) < 0.14;
-        let shut = blink || matches!(a.act, Act::Sleep | Act::Enjoy);
+        let nap = a.act == Act::Rest && a.kind != Kind::Dog;
+        let shut = blink || nap || matches!(a.act, Act::Sleep | Act::Enjoy);
         let antlers = a.look % 2 == 0;
         let colour = |c: char| -> Option<u8> {
             let bird = a.kind == Kind::Bird;
@@ -811,9 +1160,9 @@ impl Life {
                 'a' if antlers => coat.nth(0),
                 'K' if shut && a.kind == Kind::Rabbit => coat.nth(1),
                 'K' if shut => coat.nth(2),
-                'k' if shut && a.kind == Kind::Deer => coat.nth(1),
-                'k' if shut => coat.nth(0),
-                'K' | 'k' => Ramp::Detail.nth(0),
+                'k' if shut && (bird || a.kind == Kind::Rabbit) => coat.nth(0),
+                'k' if shut => coat.nth(1),
+                'K' | 'k' | 'n' => Ramp::Detail.nth(0),
                 'p' => Ramp::Detail.nth(1),
                 'y' => Ramp::Detail.nth(2),
                 _ => return None,
@@ -824,7 +1173,9 @@ impl Life {
         for (r, row) in sprite.iter().enumerate() {
             let r = r as i32;
             let row = match legs {
-                Some(legs) if r >= rows - 4 => legs[(r - rows + 4) as usize],
+                Some(legs) if r >= rows - legs.len() as i32 => {
+                    legs[(r - rows + legs.len() as i32) as usize]
+                }
                 _ => row,
             };
             // Leaving out one row of the body makes it breathe or chew.
@@ -842,7 +1193,7 @@ impl Life {
                 }
             }
         }
-        if a.act == Act::Sleep {
+        if a.act == Act::Sleep || nap {
             self.draw_sleep(f, a, x, foot - rows);
         }
     }
@@ -912,6 +1263,21 @@ fn start_flight(a: &mut Animal, to: (f32, f32, f32), speed: f32) {
 }
 
 impl Animal {
+    fn sits_on_ground(&self) -> bool {
+        self.kind == Kind::Bird && self.act != Act::Fly && self.perch.is_none()
+    }
+
+    /// Legs for an animal that walks or runs.
+    fn legs(&self, all: [Sprite; 2]) -> Option<Sprite> {
+        let rate = if self.act == Act::Run { 14.0 } else { 7.0 };
+        match (self.act, (self.clock * rate) as i32 % 4) {
+            (Act::Walk | Act::Run, 1) => Some(all[0]),
+            (Act::Walk | Act::Run, 3) => Some(all[1]),
+            (Act::Run, step) => Some(all[(step / 2) as usize]),
+            _ => None,
+        }
+    }
+
     /// The sprite for this moment, a row to leave out, and other legs.
     fn pose(&self) -> (Sprite, Option<i32>, Option<Sprite>) {
         let t = self.clock;
@@ -952,6 +1318,29 @@ impl Animal {
                 Act::Eat if (t * 5.0).sin() > 0.0 => (sprites::BIRD_PECK, None, None),
                 _ => (sprites::BIRD, None, None),
             },
+            Kind::Fox => match self.act {
+                Act::Sleep | Act::Rest => (sprites::FOX_CURL, when(breath, 2), None),
+                Act::Eat => (sprites::FOX, when(chew, 9), None),
+                Act::Walk | Act::Run => (sprites::FOX, None, self.legs(sprites::FOX_LEGS)),
+                _ => (sprites::FOX, when(breath, 9), None),
+            },
+            Kind::Cat => match self.act {
+                Act::Sleep | Act::Rest => (sprites::CAT_CURL, when(breath, 2), None),
+                _ if matches!(self.mission, Mission::Stalk(..)) => (sprites::CAT_LOW, None, None),
+                _ if matches!(self.mission, Mission::Crouch(..)) => {
+                    (sprites::CAT_LOW, when((t * 16.0).sin() > 0.0, 4), None)
+                }
+                Act::Eat => (sprites::CAT, when(chew, 8), None),
+                Act::Walk | Act::Run => (sprites::CAT, None, self.legs(sprites::CAT_LEGS)),
+                _ => (sprites::CAT, when(breath, 8), None),
+            },
+            Kind::Dog => match self.act {
+                Act::Sleep | Act::Rest => (sprites::DOG_LIE, when(breath, 5), None),
+                Act::Walk | Act::Run => (sprites::DOG, None, self.legs(sprites::DOG_LEGS)),
+                Act::Eat => (sprites::DOG, when(chew, 9), None),
+                _ if (t * 12.0).sin() > 0.0 => (sprites::DOG_WAG, None, None),
+                _ => (sprites::DOG, None, None),
+            },
         }
     }
 }
@@ -963,6 +1352,7 @@ mod tests {
     const DAY: Mood = Mood {
         dark: 0.0,
         snow: 0.0,
+        evening: false,
     };
     const STEP: f32 = 1.0 / 30.0;
 
@@ -972,7 +1362,7 @@ mod tests {
             top: 133.0,
             bottom: 161.0,
             pond: (212.0, 146.0, 55.0, 10.0),
-            beds: vec![(105.0, 146.0), (52.0, 150.0), (66.0, 153.0)],
+            beds: vec![(105.0, 146.0), (52.0, 150.0), (66.0, 153.0), (290.0, 150.0)],
             perches: vec![Perch {
                 x: 75.0,
                 y: 138.0,
@@ -985,8 +1375,12 @@ mod tests {
 
     /// Only one rabbit, in the middle of a quiet meadow.
     fn lonely() -> Life {
+        alone(Kind::Rabbit)
+    }
+
+    fn alone(kind: Kind) -> Life {
         let mut life = Life::empty();
-        let mut a = life.make(Kind::Rabbit, 100.0, 150.0);
+        let mut a = life.make(kind, 100.0, 150.0);
         a.stay = 1e6;
         life.animals.push(a);
         life
@@ -1005,8 +1399,9 @@ mod tests {
                 let mood = Mood {
                     dark: ((minute - 12.0) * 2.0).clamp(0.0, 1.0),
                     snow: if seed % 2 == 0 { 0.0 } else { 0.8 },
+                    evening: (10.5..12.5).contains(&minute),
                 };
-                life.update(STEP, &place, mood, &hand);
+                life.update(STEP, &place, mood, &hand, &[]);
                 assert!(life.animals.len() <= 5, "too many animals");
                 for a in &life.animals {
                     let wet = a.act != Act::Fly && place.in_pond(a.x, a.y);
@@ -1038,16 +1433,18 @@ mod tests {
         let night = Mood {
             dark: 1.0,
             snow: 0.0,
+            evening: false,
         };
         let mut life = Life::new(3, &place, night);
-        assert_eq!(life.animals.len(), 3);
+        let all = life.animals.len();
+        assert!(all >= 3);
         for _ in 0..30 * 30 {
-            life.update(STEP, &place, night, &Hand::default());
+            life.update(STEP, &place, night, &Hand::default(), &[]);
         }
         let sleeping = |l: &Life| l.animals.iter().filter(|a| a.act == Act::Sleep).count();
-        assert_eq!(sleeping(&life), 3);
+        assert_eq!(sleeping(&life), all);
         for _ in 0..30 * 40 {
-            life.update(STEP, &place, DAY, &Hand::default());
+            life.update(STEP, &place, DAY, &Hand::default(), &[]);
         }
         assert_eq!(sleeping(&life), 0);
     }
@@ -1060,7 +1457,7 @@ mod tests {
         for i in 0..30 {
             let x = 200.0 - i as f32 * 7.0;
             hand.update(STEP, Some((x, 145.0)));
-            life.update(STEP, &place, DAY, &hand);
+            life.update(STEP, &place, DAY, &hand, &[]);
         }
         let ran = life.animals.first().is_none_or(|a| a.act == Act::Run);
         assert!(ran, "the rabbit did not run");
@@ -1073,7 +1470,7 @@ mod tests {
         let mut hand = Hand::default();
         for _ in 0..30 * 120 {
             hand.update(STEP, Some((130.0, 144.0)));
-            life.update(STEP, &place, DAY, &hand);
+            life.update(STEP, &place, DAY, &hand, &[]);
         }
         assert!(life.trust[0] > 0.5, "trust {}", life.trust[0]);
         // Move slowly over to it, then stroke it.
@@ -1088,15 +1485,114 @@ mod tests {
                 STEP,
                 Some((mx + dx / far * go + wiggle, my + dy / far * go)),
             );
-            life.update(STEP, &place, DAY, &hand);
+            life.update(STEP, &place, DAY, &hand, &[]);
         }
         assert_eq!(life.animals[0].act, Act::Enjoy);
         assert!(!life.hearts.is_empty());
     }
 
     #[test]
+    fn the_dog_brings_the_stick_back() {
+        let place = place();
+        let mut life = alone(Kind::Dog);
+        let mut hand = Hand::default();
+        let me = (110.0, 145.0);
+        hand.update(STEP, Some(me));
+        life.update(STEP, &place, DAY, &hand, &[]);
+        life.click(me.0, me.1, &place);
+        assert_eq!(life.animals[0].mission, Mission::Fetch);
+        let (mut farthest, mut carried) = (0.0f32, false);
+        for _ in 0..30 * 12 {
+            hand.update(STEP, Some(me));
+            life.update(STEP, &place, DAY, &hand, &[]);
+            farthest = farthest.max((life.animals[0].x - me.0).abs());
+            carried |= life.stick.as_ref().is_some_and(|s| s.held);
+            if carried && life.animals[0].mission == Mission::None {
+                break;
+            }
+        }
+        assert!(farthest > 45.0 && carried);
+        assert!((life.animals[0].x - me.0).abs() < 20.0, "did not come back");
+        // A click far away from the dog does nothing.
+        life.stick = None;
+        life.click(300.0, 145.0, &place);
+        assert!(life.stick.is_none());
+    }
+
+    #[test]
+    fn the_dog_chases_the_mouse_until_it_is_tired() {
+        let place = place();
+        let mut life = alone(Kind::Dog);
+        let mut hand = Hand::default();
+        let (mut chased, mut rested) = (false, false);
+        for i in 0..30 * 25 {
+            let x = 110.0 + (i as f32 * STEP * 2.0).sin() * 60.0;
+            hand.update(STEP, Some((x, 145.0)));
+            life.update(STEP, &place, DAY, &hand, &[]);
+            chased |= life.animals[0].mission == Mission::Chase;
+            rested |= life.animals[0].act == Act::Rest;
+        }
+        assert!(chased && rested, "chased {chased}, rested {rested}");
+    }
+
+    #[test]
+    fn the_cat_sneaks_up_on_birds_and_always_misses() {
+        let place = place();
+        let mut pounces = 0;
+        for seed in 0..12 {
+            let mut life = alone(Kind::Cat);
+            life.dice = Dice::new(seed);
+            let mut bird = life.make(Kind::Bird, 30.0, 150.0);
+            bird.stay = 1e6;
+            life.animals.push(bird);
+            let mut pounced = false;
+            for _ in 0..30 * 60 {
+                life.update(STEP, &place, DAY, &Hand::default(), &[]);
+                let cat = &life.animals[0];
+                pounced |= cat.mission == Mission::Pounce;
+                for b in life.animals.iter().filter(|a| a.sits_on_ground()) {
+                    let far = (b.x - cat.x).hypot(b.y - cat.y);
+                    assert!(cat.mission != Mission::Pounce || far > 8.0, "caught it");
+                }
+            }
+            pounces += i32::from(pounced);
+        }
+        assert!(pounces >= 6, "only {pounces} cats tried");
+    }
+
+    #[test]
+    fn rabbits_keep_away_from_the_fox() {
+        let place = place();
+        let mut life = lonely();
+        let mut fox = life.make(Kind::Fox, 120.0, 150.0);
+        fox.stay = 1e6;
+        fox.act = Act::Rest;
+        fox.wait = 1e6;
+        life.animals.push(fox);
+        for _ in 0..30 * 4 {
+            life.update(STEP, &place, DAY, &Hand::default(), &[]);
+        }
+        let rabbit = life.animals.iter().find(|a| a.kind == Kind::Rabbit);
+        assert!(rabbit.is_none_or(|r| (r.x - 120.0).abs() > 38.0));
+    }
+
+    #[test]
     fn every_letter_of_every_sprite_is_known() {
-        let all: [Sprite; 14] = [
+        let all: [Sprite; 28] = [
+            sprites::FOX,
+            sprites::FOX_LEGS[0],
+            sprites::FOX_LEGS[1],
+            sprites::FOX_CURL,
+            sprites::CAT,
+            sprites::CAT_LEGS[0],
+            sprites::CAT_LEGS[1],
+            sprites::CAT_LOW,
+            sprites::CAT_CURL,
+            sprites::DOG,
+            sprites::DOG_WAG,
+            sprites::DOG_LEGS[0],
+            sprites::DOG_LEGS[1],
+            sprites::DOG_LIE,
             sprites::DEER,
             sprites::DEER_LEGS[0],
             sprites::DEER_LEGS[1],
@@ -1115,7 +1611,7 @@ mod tests {
         for sprite in all {
             for row in sprite {
                 assert_eq!(row.len() as i32, sprites::width(sprite), "{row}");
-                assert!(row.chars().all(|c| "ohslwdapyKk.".contains(c)), "{row}");
+                assert!(row.chars().all(|c| "ohslwdapyKkn.".contains(c)), "{row}");
             }
         }
     }

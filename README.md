@@ -6,9 +6,9 @@ A living pixel-art forest clearing behind your desktop icons.
 
 Glade replaces your desktop picture with a small forest that lives by your clock. The sun rises and sets, the moon has its real shape, leaves turn and fall, and snow builds up in winter. The grass bends away from your mouse, and on summer nights there are fireflies.
 
-Rabbits, deer and birds come and go. They are shy: move slowly or hold still, and they learn to trust you. Butterflies, bees, dragonflies, ladybugs and snails live here in the warm months.
+Rabbits, deer and birds come and go. They are shy: move slowly or hold still, and they learn to trust you. A fox comes by in the evening. A cat and a dog visit from next door: the dog chases your mouse, and brings back the stick when you click near it. Butterflies, bees, dragonflies, ladybugs and snails live here in the warm months.
 
-**Early version.** More animals, weather and little god powers are planned. See [the plan](docs/PLAN.md).
+**Early version.** Weather and little god powers are planned. See [the plan](docs/PLAN.md).
 
 ## Try it
 

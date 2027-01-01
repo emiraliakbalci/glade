@@ -14,6 +14,7 @@ use windows_sys::Win32::System::Threading::CreateMutexW;
 use windows_sys::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
 };
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON};
 use windows_sys::Win32::UI::Shell::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 use windows_sys::core::{BOOL, PCWSTR, w};
@@ -494,5 +495,43 @@ pub fn wait(ms: u32) -> bool {
         }
         MsgWaitForMultipleObjects(0, null(), 0, ms, QS_ALLINPUT);
         true
+    }
+}
+
+/// Notices short clicks. Holding or dragging the mouse does not count, so
+/// selecting icons with a frame never throws anything.
+#[derive(Default)]
+pub struct Clicks {
+    pressed: Option<(std::time::Instant, (i32, i32))>,
+}
+
+impl Clicks {
+    /// `mouse` is the place over the bare desktop, if it is there.
+    pub fn look(&mut self, mouse: Option<(i32, i32)>) -> Option<(i32, i32)> {
+        let state = unsafe {
+            let swapped = GetSystemMetrics(SM_SWAPBUTTON) != 0;
+            GetAsyncKeyState(i32::from(if swapped { VK_RBUTTON } else { VK_LBUTTON }))
+        };
+        let down = state < 0;
+        let between = state & 1 != 0;
+        let now = std::time::Instant::now();
+        let Some(at) = mouse else {
+            self.pressed = None;
+            return None;
+        };
+        match self.pressed {
+            None if down && between => {
+                self.pressed = Some((now, at));
+                None
+            }
+            // Pressed and let go between two looks.
+            None if between => Some(at),
+            Some((since, from)) if !down => {
+                self.pressed = None;
+                let still = (at.0 - from.0).abs() < 8 && (at.1 - from.1).abs() < 8;
+                (still && since.elapsed().as_millis() < 350).then_some(at)
+            }
+            _ => None,
+        }
     }
 }

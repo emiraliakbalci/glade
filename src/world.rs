@@ -282,10 +282,17 @@ impl World {
         self.bugs = Bugs::new(seed, &self.place);
     }
 
+    /// A click on the bare desktop, in world pixels.
+    pub fn click(&mut self, x: f32, y: f32) {
+        self.life.click(x, y, &self.place);
+    }
+
     fn mood(&self) -> Mood {
         Mood {
             dark: self.day.darkness(self.hour),
             snow: self.season.snow,
+            evening: self.hour > self.day.noon()
+                && (-1.2..1.5).contains(&self.day.daylight(self.hour)),
         }
     }
 
@@ -334,9 +341,12 @@ impl World {
         self.fireflies.update(dt, self.time, mouse);
         self.hand.update(dt, mouse);
         let mood = self.mood();
-        self.life.update(dt, &self.place, mood, &self.hand);
+        let butterflies = self.bugs.butterflies(self.air());
+        self.life
+            .update(dt, &self.place, mood, &self.hand, &butterflies);
+        let cat = self.life.pounce();
         self.bugs
-            .update(dt, self.time, &self.place, &self.flowers, &self.hand);
+            .update(dt, self.time, &self.place, &self.flowers, &self.hand, cat);
         self.drop_leaves(dt);
         for cloud in &mut self.clouds {
             cloud.x += cloud.speed * dt;
@@ -451,6 +461,7 @@ impl World {
         self.fireflies.draw(&mut f, self.time, out);
         let air = self.air();
         self.bugs.draw(&mut f, self.time, air, &self.hand);
+        self.life.draw_stick(&mut f);
         self.life.draw_hearts(&mut f);
         self.frame = f;
         &self.frame
@@ -552,9 +563,14 @@ fn find_places(at: Layout, pond: Pond, trees: &[Tree], season: &Season) -> Place
         top,
         bottom: bottom.max(top + 1.0),
         pond: (pond.x, pond.y, pond.rx, pond.ry),
-        beds: [(430.0, 594.0), (215.0, 604.0), (275.0, 622.0)]
-            .map(|(x, y)| (at.x(x), at.y(y)))
-            .to_vec(),
+        beds: [
+            (430.0, 594.0),
+            (215.0, 604.0),
+            (275.0, 622.0),
+            (1100.0, 604.0),
+        ]
+        .map(|(x, y)| (at.x(x), at.y(y)))
+        .to_vec(),
         perches: trees
             .iter()
             .filter(|t| t.autumn.is_none() || leafy)

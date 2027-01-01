@@ -150,6 +150,9 @@ pub fn palette(day: &Day, hour: f32) -> Vec<u32> {
             Ramp::WhiteRabbit,
             Ramp::BlueBird,
             Ramp::Robin,
+            Ramp::Fox,
+            Ramp::Cat,
+            Ramp::Dog,
         ];
         let fur = fur.iter().any(|r| r.has(i as u8));
         let tint = if white || fur { look.white } else { look.tint };

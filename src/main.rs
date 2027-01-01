@@ -180,6 +180,7 @@ fn run(always: bool) -> i32 {
         world.hour = wanted_hour(&day, clock);
         world.wake(d * 100_000 + (clock * 3600.0) as i32);
         let mut last_mouse = None;
+        let mut clicks = desktop::Clicks::default();
         let mut palette = world.palette();
         let mut palette_hour = world.hour;
         let mut shown_day = day.of_year;
@@ -201,6 +202,9 @@ fn run(always: bool) -> i32 {
             let resting = hidden || desktop::paused();
             if first || !resting {
                 let mouse = wallpaper.mouse();
+                if let Some((x, y)) = clicks.look(mouse) {
+                    world.click(x as f32 / scale as f32, y as f32 / scale as f32);
+                }
                 if mouse.is_some() {
                     lively_until = now + Duration::from_secs(2);
                 }

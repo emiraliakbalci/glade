@@ -96,18 +96,17 @@ impl Bugs {
         place: &Place,
         flowers: &[(f32, f32)],
         hand: &Hand,
+        cat: Option<(f32, f32)>,
     ) {
         let dice = &mut self.dice;
         for b in &mut self.all {
             let far = hand.distance(b.x, b.y);
             let flies = matches!(b.kind, Kind::Butterfly | Kind::Bee | Kind::Dragonfly);
-            if flies && hand.speed > 70.0 && far < 22.0 {
+            let from_cat = cat.filter(|c| (c.0 - b.x).hypot(c.1 - b.y) < 24.0);
+            let from_hand = hand.at.filter(|_| hand.speed > 70.0 && far < 22.0);
+            if flies && let Some((fx, _)) = from_cat.or(from_hand) {
                 // Up and away from a fast mouse.
-                let side = if hand.at.is_some_and(|p| p.0 > b.x) {
-                    -1.0
-                } else {
-                    1.0
-                };
+                let side = if fx > b.x { -1.0 } else { 1.0 };
                 let x = (b.x + side * dice.roll(25.0, 50.0)).clamp(4.0, place.w - 4.0);
                 b.goal = (x, b.y - dice.roll(8.0, 24.0));
                 b.resting = false;
@@ -169,6 +168,15 @@ impl Bugs {
                 b.left = dx < 0.0;
             }
         }
+    }
+
+    /// Butterflies that are out now, for the cat to dream of.
+    pub fn butterflies(&self, air: Air) -> Vec<(f32, f32)> {
+        let out = |(i, b): &(usize, &Bug)| {
+            b.kind == Kind::Butterfly && hash(*i as i32, 210) < air.flowers * air.light
+        };
+        let all = self.all.iter().enumerate().filter(out);
+        all.map(|(_, b)| (b.x, b.y)).collect()
     }
 
     pub fn draw(&self, f: &mut Canvas, time: f32, air: Air, hand: &Hand) {
@@ -346,13 +354,13 @@ mod tests {
         let mut landed = false;
         for i in 0..30 * 90 {
             hand.update(1.0 / 30.0, Some((95.0, 135.0)));
-            bugs.update(1.0 / 30.0, i as f32 / 30.0, &place, &flowers, &hand);
+            bugs.update(1.0 / 30.0, i as f32 / 30.0, &place, &flowers, &hand, None);
             landed |= bugs.all.iter().any(|b| b.on_hand);
         }
         assert!(landed);
         for i in 0..20 {
             hand.update(1.0 / 30.0, Some((95.0 + i as f32 * 8.0, 135.0)));
-            bugs.update(1.0 / 30.0, 0.0, &place, &flowers, &hand);
+            bugs.update(1.0 / 30.0, 0.0, &place, &flowers, &hand, None);
         }
         assert!(bugs.all.iter().all(|b| !b.on_hand));
     }
@@ -364,7 +372,7 @@ mod tests {
             let mut bugs = Bugs::new(7, &place);
             for i in 0..30 * 300 {
                 let time = i as f32 / 30.0;
-                bugs.update(1.0 / 30.0, time, &place, &flowers, &Hand::default());
+                bugs.update(1.0 / 30.0, time, &place, &flowers, &Hand::default(), None);
             }
             for b in &bugs.all {
                 assert!((-5.0..325.0).contains(&b.x), "{:?} at {}", b.kind, b.x);

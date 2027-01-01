@@ -47,9 +47,12 @@ pub enum Ramp {
     Wing,
     Dragonfly,
     Snail,
+    Fox,
+    Cat,
+    Dog,
 }
 
-const RAMPS: [&[u32]; 38] = [
+const RAMPS: [&[u32]; 41] = [
     &[0x4f9fd0, 0x6db8dc, 0x90cde4, 0xb4dfe6, 0xd8eee0, 0xf2f3d6],
     &[0xcfe8dc, 0xf7ecb0],
     &[0xffd75e],
@@ -89,6 +92,9 @@ const RAMPS: [&[u32]; 38] = [
     &[0xf2a63a, 0xfbf7ea, 0x6fa8ec, 0xf3c33a],
     &[0x1f6f72, 0x2f9c9a, 0xdff4f4],
     &[0x8a5a34, 0xc08a54, 0xd9c6a0],
+    &[0x3a2420, 0xa8481f, 0xd8672a, 0xee8a42, 0xfbeedd],
+    &[0x3a3a44, 0x5d5f6b, 0x8d8f98, 0xa9abb3, 0xf1efe9],
+    &[0x7a4b2c, 0x9a7040, 0xc99a5b, 0xe3bd80, 0xf8efdc],
 ];
 
 /// Index of the first colour of each ramp.

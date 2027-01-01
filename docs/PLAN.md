@@ -45,7 +45,7 @@ Not checked: midnight passing for real, and how the movement feels. No shooting 
 
 Changed from the plan: the big orange tree is now green in summer and turns in autumn like the others. Falling snow waits for the weather round. Seasons follow the northern half of the world.
 
-### Round 3: first animals (part 1 built 2027-01-01, part 2 open)
+### Round 3: first animals (built 2027-01-01)
 
 Answers (2027-01-01):
 
@@ -63,6 +63,19 @@ Part 1 checked on Windows 10: 23 automatic tests (among them: a fast mouse scare
 Not checked: how the animals feel with a real hand on the mouse. The distances, speeds and the time it takes to win their trust may need tuning.
 
 Notes: trust is shared by a whole kind and is forgotten when Glade closes, until the saving round. Birds do not stay at night.
+
+Answers for part 2 (2027-01-01):
+
+- **Dog play:** chase and fetch. It runs after the mouse, and a click near it throws a stick that it brings back.
+- **Together:** small harmless scenes. The cat sneaks up on birds and butterflies and always misses, the dog makes birds fly up, rabbits keep away from the fox. Nobody gets hurt.
+- **Same pets:** always the same grey striped cat and light brown dog.
+- **Shyness of part 1:** good as it is. Keep it.
+
+Part 2 checked on Windows 10: 27 automatic tests (new: the dog brings the stick back, it chases until it is tired, the cat sneaks up and always misses, rabbits keep away from the fox), pictures by day, evening and night, and the real wallpaper: about 3% of one processor core and 8 MB of memory.
+
+Not checked: real clicks. Throwing the stick was only tested with a pretend click. Glade cannot tell an icon from the empty desktop, so clicking an icon close to the dog may throw a stick too.
+
+Notes: the fox comes around sunset and may sleep here at night. Cat and dog go home when it gets dark.
 
 ### Round 4: the tool wheel and first powers
 ### Round 5: weather and soft balance
