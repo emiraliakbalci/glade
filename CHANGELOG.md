@@ -1,5 +1,9 @@
 # Changes
 
+## Not released yet
+
+- On upright screens the signpost has two pages, so that every sign can be reached.
+
 ## 0.1.1
 
 - A new sign in the settings makes the background of the taskbar see-through.

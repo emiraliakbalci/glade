@@ -17,6 +17,8 @@ pub struct Board {
     /// The player clicked "New forest" once.
     sure: bool,
     has_old: bool,
+    /// Narrow screens show the signs on two pages.
+    second_page: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -28,6 +30,8 @@ enum Spot {
     Row(usize, bool),
     New,
     Old,
+    /// Turns to the other page.
+    More,
 }
 
 /// Where everything is. Narrow screens put the choice under its name.
@@ -40,17 +44,29 @@ struct Plan {
     /// Left end of the choices.
     choice: i32,
     narrow: bool,
+    /// The settings on this page: the first one, and one after the last.
+    from: usize,
+    to: usize,
 }
 
 const TITLE: i32 = 17;
 const ROW: i32 = 13;
+/// Settings on the first page of a narrow screen. The second page has fewer,
+/// because it also has the forest buttons.
+const FIRST_PAGE: usize = 6;
 
 impl Plan {
-    fn new(w: i32, open: i32) -> Self {
+    fn new(w: i32, open: i32, second_page: bool) -> Self {
         let narrow = w < 206;
-        let wide = if narrow { w - 4 } else { 194 };
-        let buttons = if narrow { ROW * 2 } else { ROW };
-        let high_with = |row: i32| TITLE + row * ON_BOARD as i32 + buttons + 9;
+        let wide = if narrow { w - 2 } else { 194 };
+        let (from, to) = match (narrow, second_page) {
+            (false, _) => (0, ON_BOARD),
+            (true, false) => (0, FIRST_PAGE),
+            (true, true) => (FIRST_PAGE, ON_BOARD),
+        };
+        // Both pages are as high as the first one, so nothing jumps.
+        let rows = if narrow { FIRST_PAGE } else { ON_BOARD };
+        let high_with = |row: i32| TITLE + row * rows as i32 + ROW + 9;
         // A low screen gets thinner signs.
         let row = match narrow {
             true => 21,
@@ -67,26 +83,38 @@ impl Plan {
             row,
             choice: if narrow { x + 6 } else { x + wide - 84 },
             narrow,
+            from,
+            to,
         }
     }
 
     fn row(&self, i: usize) -> i32 {
-        self.y + TITLE + i as i32 * self.row
+        self.y + TITLE + (i - self.from) as i32 * self.row
     }
 
     fn right(&self) -> i32 {
         self.x + self.w - 7
     }
 
-    /// Corner and width of the two buttons.
-    fn button(&self, second: bool) -> (i32, i32, i32) {
-        let y = self.row(ON_BOARD) + 3;
-        let half = (self.w - 17) / 2;
-        match (self.narrow, second) {
-            (true, _) => (self.x + 6, y + if second { ROW } else { 0 }, self.w - 12),
-            (false, true) => (self.x + 10 + half, y, half),
-            (false, false) => (self.x + 7, y, half),
+    /// The buttons on this page, each with its corner and width.
+    fn buttons(&self) -> Vec<(Spot, i32, i32, i32)> {
+        let y = self.row(self.to) + 3;
+        if self.narrow {
+            let all: &[Spot] = match self.from {
+                0 => &[Spot::More],
+                _ => &[Spot::More, Spot::New, Spot::Old],
+            };
+            let place = |(i, spot): (usize, &Spot)| {
+                let y = y + i as i32 * ROW;
+                (*spot, self.x + 4, y, self.w - 8)
+            };
+            return all.iter().enumerate().map(place).collect();
         }
+        let half = (self.w - 17) / 2;
+        vec![
+            (Spot::New, self.x + 7, y, half),
+            (Spot::Old, self.x + 10 + half, y, half),
+        ]
     }
 }
 
@@ -96,6 +124,7 @@ impl Board {
             open: true,
             sure: false,
             has_old,
+            second_page: false,
         };
     }
 
@@ -105,7 +134,7 @@ impl Board {
 
     /// Corner and size in world pixels.
     pub fn area(w: i32, open: i32) -> (i32, i32, i32, i32) {
-        let p = Plan::new(w, open);
+        let p = Plan::new(w, open, false);
         (p.x, p.y, p.w, p.h)
     }
 
@@ -118,18 +147,17 @@ impl Board {
             let close = x >= p.x + p.w - 18;
             return if close { Spot::Close } else { Spot::Nothing };
         }
-        for (second, spot) in [(false, Spot::New), (true, Spot::Old)] {
-            let (bx, by, bw) = p.button(second);
+        for (spot, bx, by, bw) in p.buttons() {
             if (bx..bx + bw).contains(&x) && (by..by + ROW).contains(&y) {
-                let there = !second || self.has_old;
+                let there = spot != Spot::Old || self.has_old;
                 return if there { spot } else { Spot::Nothing };
             }
         }
-        let i = (y - p.row(0)).max(0) / p.row;
-        if i < ON_BOARD as i32 {
+        let i = p.from + ((y - p.row(p.from)).max(0) / p.row) as usize;
+        if i < p.to {
             // Only the left arrow goes back.
             let back = (p.choice - 2..(p.choice + p.right()) / 2 - 14).contains(&x);
-            return Spot::Row(i as usize, !back);
+            return Spot::Row(i, !back);
         }
         Spot::Nothing
     }
@@ -140,11 +168,12 @@ impl Board {
         (w, open): (i32, i32),
         settings: &mut Settings,
     ) -> Option<Action> {
-        let spot = self.spot(&Plan::new(w, open), at);
+        let spot = self.spot(&Plan::new(w, open, self.second_page), at);
         let sure = std::mem::take(&mut self.sure);
         match spot {
             Spot::Outside | Spot::Close => self.open = false,
             Spot::Nothing => {}
+            Spot::More => self.second_page = !self.second_page,
             Spot::Row(i, forward) => settings.turn(i, forward),
             Spot::New if sure => {
                 self.has_old = true;
@@ -160,7 +189,7 @@ impl Board {
         if !self.open {
             return;
         }
-        let p = Plan::new(f.w, open);
+        let p = Plan::new(f.w, open, self.second_page);
         let on = mouse.map_or(Spot::Outside, |m| self.spot(&p, m));
         let wood = |i: usize| Ramp::Wood.nth(i);
         let plank = |f: &mut Canvas, x: i32, y: i32, w: i32, h: i32, salt: i32, lit: bool| {
@@ -206,11 +235,16 @@ impl Board {
                 f.set(cx + dx, cy + dy, red);
             }
         }
-        for (i, item) in ITEMS[..ON_BOARD].iter().enumerate() {
+        for (i, item) in ITEMS.iter().enumerate().take(p.to).skip(p.from) {
             let y = p.row(i);
             let lit = matches!(on, Spot::Row(at, _) if at == i);
+            // Narrow signs have no room to hang crooked.
             let lean = [0, 3, -2, 2, -3, 1, -1, 3, 0][i % 9];
-            plank(f, p.x + 2 + lean, y, p.w - 4, p.row, i as i32 + 3, lit);
+            let (x, w) = match p.narrow {
+                true => (p.x, p.w),
+                false => (p.x + 2 + lean, p.w - 4),
+            };
+            plank(f, x, y, w, p.row, i as i32 + 3, lit);
             text::write(
                 f,
                 item.label,
@@ -226,15 +260,15 @@ impl Board {
             let x = (left + 4 + right) / 2 - text::width(option) / 2;
             text::write(f, option, x, cy, Ramp::Tool.nth(11));
         }
-        for second in [false, true] {
-            if second && !self.has_old {
+        for (spot, x, y, w) in p.buttons() {
+            if spot == Spot::Old && !self.has_old {
                 continue;
             }
-            let (x, y, w) = p.button(second);
-            let lit = on == if second { Spot::Old } else { Spot::New };
-            plank(f, x, y, w, ROW, 40, lit);
-            let name = match (second, self.sure) {
-                (true, _) => "Old forest back",
+            plank(f, x, y, w, ROW, 40, on == spot);
+            let name = match (spot, self.sure) {
+                (Spot::More, _) if self.second_page => "Back",
+                (Spot::More, _) => "More signs",
+                (Spot::Old, _) => "Old forest back",
                 (_, true) => "Sure? Click again",
                 _ => "New forest",
             };
@@ -250,35 +284,49 @@ mod tests {
 
     #[test]
     fn everything_fits_and_can_be_read() {
-        for (w, open) in [(320, 173), (341, 182), (430, 173), (98, 170), (206, 164)] {
-            let p = Plan::new(w, open);
-            assert!(p.x >= 0 && p.x + p.w <= w);
-            if w > 200 {
+        let wide = [(320, 173), (341, 182), (430, 173), (206, 164)];
+        let upright = [(98, 166), (96, 166), (103, 178), (110, 170)];
+        for (w, open) in wide.into_iter().chain(upright) {
+            let mut seen = 0;
+            for second_page in [false, true] {
+                let p = Plan::new(w, open, second_page);
+                assert!(p.x >= 0 && p.x + p.w <= w);
                 assert!(p.h <= open, "{} is too high for {open}", p.h);
-            }
-            for item in &ITEMS[..ON_BOARD] {
-                assert!(text::knows(item.label) && text::width(item.label) + 5 < p.w);
-                if !p.narrow {
-                    assert!(p.x + 10 + text::width(item.label) < p.choice - 2);
+                assert!(p.buttons().iter().all(|b| b.2 + ROW <= p.y + p.h));
+                seen += p.to - p.from;
+                for item in &ITEMS[p.from..p.to] {
+                    assert!(text::knows(item.label) && text::width(item.label) + 4 < p.w - 2);
+                    if !p.narrow {
+                        assert!(p.x + 10 + text::width(item.label) < p.choice - 2);
+                    }
+                    for option in item.options {
+                        assert!(text::knows(option));
+                        assert!(text::width(option) < p.right() - p.choice - 18);
+                    }
                 }
-                for option in item.options {
-                    assert!(text::knows(option));
-                    assert!(text::width(option) < p.right() - p.choice - 18);
+                for name in [
+                    "New forest",
+                    "Sure? Click again",
+                    "Old forest back",
+                    "More signs",
+                    "Back",
+                ] {
+                    let fits = |b: &(Spot, i32, i32, i32)| text::width(name) < b.3 - 2;
+                    assert!(text::knows(name) && p.buttons().iter().all(fits));
                 }
             }
-            for name in ["New forest", "Sure? Click again", "Old forest back"] {
-                assert!(text::knows(name) && text::width(name) < p.button(true).2);
-            }
+            assert_eq!(seen, if w < 206 { ON_BOARD } else { ON_BOARD * 2 });
         }
     }
 
     #[test]
     fn clicks_turn_settings_and_ask_before_a_new_forest() {
-        for size in [(320, 173), (98, 173)] {
-            let p = Plan::new(size.0, size.1);
+        for size in [(320, 173), (98, 166)] {
+            let p = Plan::new(size.0, size.1, false);
             let (mut board, mut s) = (Board::default(), Settings::default());
             board.open(false);
-            let y = p.row(SEASON) as f32 + if p.narrow { 12.0 } else { 4.0 };
+            let low = if p.narrow { 12.0 } else { 4.0 };
+            let y = p.row(SEASON) as f32 + low;
             let (back, next) = (p.choice as f32 + 2.0, p.right() as f32 - 4.0);
             board.click((next, y), size, &mut s);
             assert_eq!(s.get(SEASON), 1);
@@ -286,20 +334,39 @@ mod tests {
             board.click((back, y), size, &mut s);
             assert_eq!(s.get(SEASON), 4);
 
-            let middle = |second| {
-                let (x, y, w) = p.button(second);
+            let middle = |p: &Plan, spot| {
+                let all = p.buttons();
+                let (_, x, y, w) = all.into_iter().find(|b| b.0 == spot).unwrap();
                 ((x + w / 2) as f32, y as f32 + 5.0)
             };
+            let p = if p.narrow {
+                board.click(middle(&p, Spot::More), size, &mut s);
+                Plan::new(size.0, size.1, true)
+            } else {
+                p
+            };
+            // Every sign on this page turns its own setting.
+            for i in p.from..p.to {
+                let before = s;
+                board.click((next, p.row(i) as f32 + low), size, &mut s);
+                let changed = |at: &usize| s.get(*at) != before.get(*at);
+                assert_eq!((0..ITEMS.len()).filter(changed).collect::<Vec<_>>(), [i]);
+            }
+            let (new, old) = (middle(&p, Spot::New), middle(&p, Spot::Old));
             // Nothing to bring back yet.
-            assert_eq!(board.click(middle(true), size, &mut s), None);
-            assert_eq!(board.click(middle(false), size, &mut s), None);
+            assert_eq!(board.click(old, size, &mut s), None);
+            assert_eq!(board.click(new, size, &mut s), None);
             // Another click in between takes the question back.
-            board.click((next, y), size, &mut s);
-            assert_eq!(board.click(middle(false), size, &mut s), None);
-            let action = board.click(middle(false), size, &mut s);
+            board.click((next, p.row(p.from) as f32 + low), size, &mut s);
+            assert_eq!(board.click(new, size, &mut s), None);
+            let action = board.click(new, size, &mut s);
             assert_eq!(action, Some(Action::NewForest));
-            let action = board.click(middle(true), size, &mut s);
+            let action = board.click(old, size, &mut s);
             assert_eq!(action, Some(Action::OldForest));
+            if p.narrow {
+                board.click(middle(&p, Spot::More), size, &mut s);
+                assert!(!board.second_page);
+            }
 
             assert!(board.is_open());
             let corner = ((p.x + p.w - 8) as f32, p.y as f32 + 6.0);

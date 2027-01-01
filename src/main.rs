@@ -89,6 +89,7 @@ fn snapshot(path: &str, options: &[&str]) -> i32 {
     let (mut seed, mut age, mut wheel) = (1, 0.0, None);
     let mut uses = Vec::new();
     let mut board = false;
+    let (mut screen, mut click) = ((1920, 1080), None);
     let (mut weather, mut water, mut haze) = (1, 0.0, 0.0);
     for option in options {
         let (name, value) = option.split_once('=').unwrap_or((option, ""));
@@ -104,6 +105,10 @@ fn snapshot(path: &str, options: &[&str]) -> i32 {
             ("water", Some([v])) => water = *v,
             ("rainbow", Some([v])) => haze = *v,
             ("board", Some([v])) => board = *v > 0.0,
+            ("size", Some([w, h])) if *w >= 100.0 && *h >= 100.0 => {
+                screen = (w.min(9999.0) as i32, h.min(9999.0) as i32);
+            }
+            ("click", Some([x, y])) => click = Some((*x, *y)),
             ("wheel", Some([x, y])) => wheel = Some((*x, *y)),
             ("use", Some([t, x, y])) if (0.0..5.0).contains(t) => {
                 uses.push((wheel::TOOLS[*t as usize], *x, *y));
@@ -117,7 +122,7 @@ fn snapshot(path: &str, options: &[&str]) -> i32 {
             }
         }
     }
-    let (scale, w, h) = fit(1920, 1080);
+    let (scale, w, h) = fit(screen.0, screen.1);
     let day = Day::from_date(date.0, date.1, date.2);
     let mut world = World::new(w, h, 60 / scale, day);
     world.hour = hour;
@@ -141,6 +146,9 @@ fn snapshot(path: &str, options: &[&str]) -> i32 {
     }
     if let Some((x, y)) = wheel {
         world.hold(x, y);
+    }
+    if let Some((x, y)) = click {
+        world.click(x, y);
     }
     for _ in 0..(seconds * 30.0) as i32 {
         world.update(1.0 / 30.0, mouse);
