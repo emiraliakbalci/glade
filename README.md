@@ -8,7 +8,19 @@ Glade replaces your desktop picture with a small forest that lives by your clock
 
 Rabbits, deer and birds come and go. They are shy: move slowly or hold still, and they learn to trust you. A fox comes by in the evening. A cat and a dog visit from next door: the dog chases your mouse, and brings back the stick when you click near it. Butterflies, bees, dragonflies, ladybugs and snails live here in the warm months.
 
-**Early version.** Weather and little god powers are planned. See [the plan](docs/PLAN.md).
+Hold the left mouse button on an empty part of the desktop and a wooden wheel opens:
+
+| Tool | What it does |
+| --- | --- |
+| Rain cloud | Rains where you carry it. Grass turns greener, hidden flowers open, hollows fill. In winter it snows. |
+| Seeds | Plants a surprise: flowers, a berry bush, a pine or a leafy tree. Trees need about a week to grow big. |
+| Treats | Animals come to eat, and trust you sooner. |
+| Shovel | Digs hollows that fill with water, and takes out what you planted. |
+| Raise | Makes small hills, and fills hollows. |
+
+The tool hangs at your mouse and every click uses it. Pick the middle of the wheel to put it away, or leave the mouse alone for ten seconds.
+
+**Early version.** Weather is planned. See [the plan](docs/PLAN.md).
 
 ## Try it
 
@@ -30,6 +42,7 @@ Glade puts a small pine tree next to the clock. Click it to choose a time of day
 
 - It stops drawing when a window covers the whole desktop.
 - It uses no internet and collects nothing.
+- Your forest is kept in one small text file: `%APPDATA%\Glade\forest.txt`. Delete it while Glade is closed to start over.
 - It fills the main screen only, for now.
 - Seasons follow the northern half of the world.
 - Tested on Windows 10. Windows 11 should work but has not been tested.

@@ -4,12 +4,12 @@ use crate::animals::{Hand, Life, Mood, Perch, Place};
 use crate::art::{CLEAR, Canvas, Ramp, dither, hash, lighter, noise};
 use crate::bugs::{Air, Bugs};
 use crate::clock::{Day, Season};
+use crate::garden::{Field, Garden};
+use crate::grass::{Blade, wind};
 use crate::night::{Fireflies, Shine, Sky};
 use crate::trees::{Tree, oak, pine};
+use crate::wheel::{Tool, Wheel};
 use std::f32::consts::TAU;
-
-/// How far from the mouse grass reacts, in world pixels.
-const REACH: f32 = 20.0;
 
 struct Cloud {
     sprite: Canvas,
@@ -18,20 +18,20 @@ struct Cloud {
     speed: f32,
 }
 
-struct Blade {
-    x: i32,
-    y: i32,
-    height: i32,
-    ramp: Ramp,
-    flower: Option<u8>,
-    lean: f32,
-    speed: f32,
-}
-
 /// Things standing in the clearing, drawn from back to front.
 enum Standing {
     Tree(usize),
     Blade(usize),
+}
+
+/// Standing things that move or change, drawn in between.
+#[derive(Clone, Copy)]
+enum Extra {
+    Hill(usize),
+    Plant(usize),
+    PlantBlade(usize, usize),
+    Treat(usize),
+    Animal(usize),
 }
 
 /// A leaf on its way down.
@@ -71,6 +71,11 @@ pub struct World {
     hand: Hand,
     life: Life,
     bugs: Bugs,
+    garden: Garden,
+    wheel: Wheel,
+    storm: Canvas,
+    /// Counts what the player did, to know when to save.
+    pub changes: u32,
     pond: Pond,
     lighter: Vec<u8>,
     frame: Canvas,
@@ -218,12 +223,19 @@ impl World {
             .collect();
         order.sort_by_key(|(y, _)| *y);
 
+        let field = Field {
+            w: w as f32,
+            open: at.open as f32,
+            top: place.top,
+            bottom: place.bottom,
+            pond: place.pond,
+        };
         let count = (w / 64).max(3);
         let clouds = (0..count)
             .map(|i| {
                 let size = 0.6 + hash(i, 20) * 0.6;
                 Cloud {
-                    sprite: draw_cloud(size, i),
+                    sprite: draw_cloud(size, i, Ramp::Cloud),
                     x: spread(i, count, w, 21) as f32,
                     y: at.y(40.0 + hash(i, 22) * 170.0) as i32,
                     speed: 0.5 + size * 0.7,
@@ -266,6 +278,10 @@ impl World {
             hand: Hand::default(),
             life: Life::empty(),
             bugs: Bugs::empty(),
+            garden: Garden::new(field, 0),
+            wheel: Wheel::default(),
+            storm: draw_cloud(0.85, 3, Ramp::Storm),
+            changes: 0,
             pond,
             lighter: lighter(),
             frame: Canvas::new(w, h),
@@ -280,11 +296,88 @@ impl World {
         }
         self.life = Life::new(seed, &self.place, self.mood());
         self.bugs = Bugs::new(seed, &self.place);
+        self.garden.reseed(seed);
+    }
+
+    /// The mouse button is held still on the bare desktop.
+    pub fn hold(&mut self, x: f32, y: f32) {
+        self.wheel.open((x, y), self.w as f32, self.open());
+    }
+
+    /// The button was let go after holding it.
+    pub fn let_go(&mut self, x: f32, y: f32) {
+        self.wheel.let_go((x, y));
     }
 
     /// A click on the bare desktop, in world pixels.
     pub fn click(&mut self, x: f32, y: f32) {
-        self.life.click(x, y, &self.place);
+        if self.wheel.is_open() {
+            self.wheel.choose((x, y));
+        } else if let Some(tool) = self.wheel.tool {
+            self.wheel.keep();
+            self.use_tool(tool, x, y);
+        } else {
+            self.life.click(x, y, &self.place);
+        }
+    }
+
+    pub fn use_tool(&mut self, tool: Tool, x: f32, y: f32) {
+        let carried = self.wheel.tool == Some(Tool::Rain);
+        match tool {
+            Tool::Rain => self.garden.start_rain(x, y, carried),
+            Tool::Seeds => {
+                self.garden.plant(x, y, &self.season);
+            }
+            Tool::Dig => {
+                self.garden.dig(x, y);
+            }
+            Tool::Raise => {
+                self.garden.raise(x, y);
+            }
+            Tool::Treats => {
+                let (x, y) = self.garden.on_ground(x, y);
+                if self.garden.in_water(x, y) {
+                    self.garden.puff(x, y);
+                } else {
+                    self.life.drop_treat(x, y);
+                }
+            }
+        }
+        self.place.pools = self.garden.pools();
+        self.changes += 1;
+    }
+
+    /// Lets plants grow up to this time, in seconds since 1970.
+    pub fn grow(&mut self, now: f64) {
+        self.garden.grow(now, &self.season);
+    }
+
+    /// Everything that should be there next time, as text.
+    pub fn save(&self) -> String {
+        let mut out = String::from("glade 1\n");
+        self.life.save(&mut out);
+        self.garden.save(&mut out);
+        out
+    }
+
+    /// Brings back what `save` wrote. Returns false for any other text.
+    pub fn load(&mut self, text: &str) -> bool {
+        let mut lines = text.lines();
+        if lines.next().map(str::trim) != Some("glade 1") {
+            return false;
+        }
+        for line in lines {
+            if self.life.load_line(line).is_none() {
+                self.garden.load_line(line, &self.season);
+            }
+        }
+        self.place.pools = self.garden.pools();
+        true
+    }
+
+    /// Height of the picture above the taskbar.
+    fn open(&self) -> f32 {
+        (self.h - self.covered).max(self.h / 2) as f32
     }
 
     fn mood(&self) -> Mood {
@@ -324,6 +417,11 @@ impl World {
         std::mem::swap(&mut next.hand, &mut self.hand);
         std::mem::swap(&mut next.life, &mut self.life);
         std::mem::swap(&mut next.bugs, &mut self.bugs);
+        std::mem::swap(&mut next.garden, &mut self.garden);
+        std::mem::swap(&mut next.wheel, &mut self.wheel);
+        next.garden.dress(&next.season);
+        next.place.pools = next.garden.pools();
+        next.changes = self.changes;
         *self = next;
     }
 
@@ -355,21 +453,71 @@ impl World {
             }
         }
         for blade in &mut self.blades {
-            let x = blade.x as f32 + 0.5;
-            let tall = blade.height as f32;
-            let mut target = wind(x, self.time) * tall * 0.35;
-            if let Some((mx, my)) = mouse {
-                let dx = x - mx;
-                let dy = blade.y as f32 - tall * 0.5 - my;
-                let near = 1.0 - (dx * dx + dy * dy * 2.0).sqrt() / REACH;
-                if near > 0.0 {
-                    let side = if dx < 0.0 { -1.0 } else { 1.0 };
-                    target += side * tall * 1.5 * near;
+            blade.bend(dt, self.time, mouse);
+        }
+        self.wheel.update(dt, self.hand.speed > 3.0);
+        let rain = self.wheel.tool == Some(Tool::Rain);
+        let carried = mouse.filter(|_| rain && !self.wheel.is_open());
+        self.garden.update(dt, self.time, mouse, carried);
+    }
+
+    /// True when rain falls as snow.
+    fn is_snowing(&self) -> bool {
+        self.season.snow > 0.2
+    }
+
+    /// The moving and changing things in the clearing, from back to front.
+    fn extras(&self) -> Vec<(i32, Extra)> {
+        let mut all = Vec::new();
+        for (i, b) in self.garden.bumps.iter().enumerate() {
+            if b.level > 0 {
+                all.push(((b.y - b.size().1) as i32, Extra::Hill(i)));
+            }
+        }
+        for (i, p) in self.garden.plants.iter().enumerate() {
+            all.push((p.y as i32, Extra::Plant(i)));
+            for (k, b) in p.blades.iter().enumerate() {
+                all.push((b.y, Extra::PlantBlade(i, k)));
+            }
+        }
+        for (i, t) in self.life.treats.iter().enumerate() {
+            all.push((t.y as i32, Extra::Treat(i)));
+        }
+        let animals = self.life.order().into_iter();
+        all.extend(animals.map(|(y, i)| (y, Extra::Animal(i))));
+        all.sort_by_key(|(y, _)| *y);
+        all
+    }
+
+    fn draw_extra(&self, f: &mut Canvas, extra: Extra) {
+        let lift = |x: f32, y: f32| self.garden.height(x, y).round() as i32;
+        match extra {
+            Extra::Hill(i) => {
+                self.garden
+                    .draw_hill(f, i, self.season.snow, self.is_snowing());
+            }
+            Extra::Plant(i) => {
+                let p = &self.garden.plants[i];
+                let up = lift(p.x, p.y);
+                if let Some(tree) = &p.tree {
+                    self.draw_tree(f, tree, up);
+                } else if p.is_sprout() {
+                    self.garden.draw_sprout(f, p, up);
                 }
             }
-            target = target.clamp(-tall, tall);
-            blade.speed += ((target - blade.lean) * 90.0 - blade.speed * 9.0) * dt;
-            blade.lean += blade.speed * dt;
+            Extra::PlantBlade(i, k) => {
+                let b = &self.garden.plants[i].blades[k];
+                b.draw(f, lift(b.x as f32, b.y as f32), 0.0);
+            }
+            Extra::Treat(i) => {
+                let t = &self.life.treats[i];
+                self.life.draw_treat(f, i, lift(t.x, t.y));
+            }
+            Extra::Animal(i) => {
+                let (x, y) = self.life.feet(i);
+                let breeze = |x| wind(x, self.time);
+                self.life.draw_animal(f, i, self.mood(), breeze, lift(x, y));
+            }
         }
     }
 
@@ -417,33 +565,54 @@ impl World {
         self.life.draw_flock(&mut f, self.time);
         f.stamp(&self.hills, 0, 0);
         for tree in &self.trees[..self.behind] {
-            self.draw_tree(&mut f, tree);
+            self.draw_tree(&mut f, tree, 0);
         }
         f.stamp(&self.ground, 0, 0);
-        self.draw_water(&mut f, &shine);
+        let snowing = self.is_snowing();
+        self.garden.draw_wet_ground(&mut f, snowing);
+        self.garden.draw_hollows(&mut f, |f, middle, size| {
+            self.draw_water(f, middle, size, &shine);
+        });
+        let pond = self.pond;
+        let full = (
+            pond.rx + self.garden.pond * 3.5,
+            pond.ry + self.garden.pond * 1.4,
+        );
+        self.draw_water(&mut f, (pond.x, pond.y), full, &shine);
         self.life.draw_tracks(&mut f);
 
         let mut front_drawn = false;
         let front_line = self.h_front();
-        let mood = self.mood();
-        let mut animals = self.life.order().into_iter().peekable();
+        let mut extras = self.extras().into_iter().peekable();
         for (y, thing) in &self.order {
-            while let Some((_, i)) = animals.next_if(|(feet, _)| feet < y) {
-                self.life
-                    .draw_animal(&mut f, i, mood, |x| wind(x, self.time));
+            while let Some((_, extra)) = extras.next_if(|(feet, _)| feet < y) {
+                self.draw_extra(&mut f, extra);
             }
             if !front_drawn && *y >= front_line {
                 f.stamp(&self.front, 0, 0);
                 front_drawn = true;
             }
             match *thing {
-                Standing::Tree(i) => self.draw_tree(&mut f, &self.trees[i]),
+                Standing::Tree(i) => {
+                    let tree = &self.trees[i];
+                    let up = self.garden.height(tree.x as f32, tree.y as f32);
+                    self.draw_tree(&mut f, tree, up.round() as i32);
+                }
                 Standing::Blade(i) => {
                     // Animals press down the grass right in front of them.
                     let b = &self.blades[i];
-                    if b.ramp != Ramp::Meadow || !self.life.presses(b.x, b.y) {
-                        draw_blade(&mut f, b);
+                    let (x, y) = (b.x as f32, b.y as f32);
+                    let meadow = b.ramp == Ramp::Meadow;
+                    if meadow && (self.life.presses(b.x, b.y) || self.garden.is_bare(x, y)) {
+                        continue;
                     }
+                    let wet = if snowing { 0.0 } else { self.garden.wet(x) };
+                    let up = if meadow {
+                        self.garden.height(x, y)
+                    } else {
+                        0.0
+                    };
+                    b.draw(&mut f, up.round() as i32, wet);
                 }
             }
         }
@@ -463,6 +632,11 @@ impl World {
         self.bugs.draw(&mut f, self.time, air, &self.hand);
         self.life.draw_stick(&mut f);
         self.life.draw_hearts(&mut f);
+        let cloud = self.wheel.tool == Some(Tool::Rain) && self.hand.at.is_some();
+        let cloud = cloud && !self.wheel.is_open();
+        self.garden
+            .draw_air(&mut f, self.time, &self.storm, cloud, snowing);
+        self.wheel.draw(&mut f, self.hand.at);
         self.frame = f;
         &self.frame
     }
@@ -473,7 +647,7 @@ impl World {
         first.map_or(self.h, |i| i as i32 / self.w)
     }
 
-    fn draw_tree(&self, f: &mut Canvas, tree: &Tree) {
+    fn draw_tree(&self, f: &mut Canvas, tree: &Tree, lift: i32) {
         let t = self.time;
         let gust = wind(tree.x as f32, t);
         for part in &tree.parts {
@@ -487,7 +661,7 @@ impl World {
                 let up = ((tree.y - y) as f32 / tree.height).clamp(0.0, 1.0);
                 let shift = (gust * tree.sway * up.powf(1.5) + wobble * up).round() as i32;
                 let x = tree.x + part.dx + shift;
-                f.stamp_row(&part.sprite, sy, x, y, |px, c| {
+                f.stamp_row(&part.sprite, sy, x, y - lift, |px, c| {
                     // Waves of light run through the leaves with the wind.
                     let spot = hash((px - shift) >> 1, y >> 1);
                     let wave = (px as f32 * 0.16 - y as f32 * 0.07 - t * 1.7).sin();
@@ -501,14 +675,13 @@ impl World {
         }
     }
 
-    fn draw_water(&self, f: &mut Canvas, shine: &Shine) {
+    fn draw_water(&self, f: &mut Canvas, middle: (f32, f32), size: (f32, f32), shine: &Shine) {
         let t = self.time;
-        let pond = self.pond;
         // The light of the moon or a low sun lies on the water as a path.
-        let side = pond.rx * 0.6;
-        let path = shine.x.clamp(pond.x - side, pond.x + side);
+        let side = size.0 * 0.6;
+        let path = shine.x.clamp(middle.0 - side, middle.0 + side);
         let ice = ((self.season.snow - 0.2) / 0.8).max(0.0);
-        f.ellipse((pond.x, pond.y), (pond.rx, pond.ry), |x, y, u, v| {
+        f.ellipse(middle, size, |x, y, u, v| {
             let edge = (u * u + v * v).sqrt();
             let rim = 1.0 - ice * 0.55 + (noise(x as f32 / 7.0, y as f32 / 2.5) - 0.5) * 0.3;
             if ice > 0.0 && edge > rim {
@@ -538,14 +711,6 @@ impl World {
     }
 }
 
-/// Wind strength at a spot, from 0.0 (still) to about 1.0 (strong gust).
-fn wind(x: f32, t: f32) -> f32 {
-    let gust = (t * 0.45 - x * 0.018).sin() * 0.5 + 0.5;
-    let slow = (t * 0.11).sin() * 0.5 + 0.5;
-    let flutter = (t * 2.6 - x * 0.11).sin() * 0.12;
-    (0.12 + gust * gust * (0.4 + slow * 0.5) + flutter).max(0.0)
-}
-
 /// Spreads things evenly over the width, with a little disorder.
 fn spread(i: i32, count: i32, w: i32, salt: i32) -> i32 {
     let step = w as f32 / count as f32;
@@ -563,6 +728,7 @@ fn find_places(at: Layout, pond: Pond, trees: &[Tree], season: &Season) -> Place
         top,
         bottom: bottom.max(top + 1.0),
         pond: (pond.x, pond.y, pond.rx, pond.ry),
+        pools: Vec::new(),
         beds: [
             (430.0, 594.0),
             (215.0, 604.0),
@@ -596,7 +762,7 @@ fn draw_sky(at: Layout, w: i32, h: i32) -> Canvas {
     c
 }
 
-fn draw_cloud(size: f32, seed: i32) -> Canvas {
+fn draw_cloud(size: f32, seed: i32, ramp: Ramp) -> Canvas {
     let (w, h) = ((40.0 * size) as i32 + 2, (21.0 * size) as i32 + 2);
     let mut c = Canvas::new(w, h);
     let lean = 0.85 + hash(seed, 23) * 0.3;
@@ -611,7 +777,7 @@ fn draw_cloud(size: f32, seed: i32) -> Canvas {
             (rx * size, ry * size),
             |px, py, _, _| {
                 let down = py as f32 / h as f32;
-                Ramp::Cloud.at(1.05 - down * 0.95 + dither(px, py) * 0.2)
+                ramp.at(1.05 - down * 0.95 + dither(px, py) * 0.2)
             },
         );
     }
@@ -694,16 +860,10 @@ fn draw_ground(at: Layout, h: i32, pond: Pond, trees: &[Tree], season: &Season) 
 
 fn grow_grass(at: Layout, pond: Pond, ground: &Canvas, season: &Season) -> Vec<Blade> {
     let mut blades = Vec::new();
-    let mut add = |x: i32, y: i32, height: i32, ramp: Ramp, flower: Option<u8>| {
-        blades.push(Blade {
-            x,
-            y,
-            height,
-            ramp,
-            flower,
-            lean: 0.0,
-            speed: 0.0,
-        });
+    let mut add = |x, y, height, ramp, flower, bud| {
+        let mut blade = Blade::new(x, y, height, ramp, flower);
+        blade.bud = bud;
+        blades.push(blade);
     };
     let flower = |seed: i32, chance: f32| {
         (hash(seed, 50) < chance * season.flowers).then(|| Ramp::Petal.at(hash(seed, 51)))
@@ -727,8 +887,12 @@ fn grow_grass(at: Layout, pond: Pond, ground: &Canvas, season: &Season) -> Vec<B
         let height = 2.0 + near * 3.0 + hash(i, 54) * 2.0;
         for j in 0..1 + (near * 2.5) as i32 {
             let grow = height as i32 - (j & 1);
-            let bloom = if j == 0 { flower(i, 0.05) } else { None };
-            add(x + j, y as i32, grow, Ramp::Meadow, bloom);
+            let (bloom, bud) = if j == 0 {
+                (flower(i, 0.05), flower(i, 0.17))
+            } else {
+                (None, None)
+            };
+            add(x + j, y as i32, grow, Ramp::Meadow, bloom, bud);
         }
     }
     // A thick edge of tall grass at the front. Snow presses some of it down.
@@ -738,45 +902,9 @@ fn grow_grass(at: Layout, pond: Pond, ground: &Canvas, season: &Season) -> Vec<B
         }
         let y = at.ridge(FRONT, x) as i32 + 1;
         let height = 4 + (hash(x, 55) * 9.0) as i32;
-        add(x, y, height, Ramp::Front, flower(x + 9000, 0.07));
+        add(x, y, height, Ramp::Front, flower(x + 9000, 0.07), None);
     }
     blades
-}
-
-fn draw_blade(f: &mut Canvas, b: &Blade) {
-    let tall = b.height as f32;
-    let bend = (b.lean / tall).clamp(-1.0, 1.0);
-    let mut last = b.x;
-    let mut tip = (b.x, b.y);
-    for j in 0..=b.height {
-        let up = j as f32 / tall;
-        let x = b.x + (b.lean * up.powf(1.5)).round() as i32;
-        let y = b.y - (j as f32 * (1.0 - 0.4 * bend * bend)).round() as i32;
-        let colour = match b.ramp {
-            // Meadow tufts are dark at the foot and bright at the tip.
-            Ramp::Meadow => Ramp::Meadow.at(if up > 0.8 { 0.5 } else { 0.0 }),
-            ramp => ramp.at(0.3 + up * 0.55),
-        };
-        let (from, to) = if x > last {
-            (last + 1, x)
-        } else if x < last {
-            (x, last - 1)
-        } else {
-            (x, x)
-        };
-        for px in from..=to {
-            f.set(px, y, colour);
-        }
-        last = x;
-        tip = (x, y);
-    }
-    if let Some(petal) = b.flower {
-        let (x, y) = tip;
-        for (dx, dy) in [(0, -1), (0, 1), (-1, 0), (1, 0)] {
-            f.set(x + dx, y + dy, petal);
-        }
-        f.set(x, y, Ramp::Autumn.at(0.2));
-    }
 }
 
 #[cfg(test)]
@@ -820,6 +948,55 @@ mod tests {
                 assert!(frame.px.iter().all(|&c| (c as usize) < colours));
             }
         }
+    }
+
+    #[test]
+    fn what_you_make_is_still_there_next_time() {
+        let mut world = World::new(320, 180, 7, SUMMER);
+        world.wake(2);
+        world.grow(1.0e6);
+        for i in 0..8 {
+            world.use_tool(Tool::Seeds, 20.0 + i as f32 * 14.0, 140.0 + i as f32);
+        }
+        for _ in 0..2 {
+            world.use_tool(Tool::Dig, 60.0, 158.0);
+            world.use_tool(Tool::Raise, 110.0, 136.0);
+        }
+        world.grow(1.3e6);
+        let text = world.save();
+        // The same forest, also on a screen of another shape.
+        for (w, h) in [(320, 180), (430, 180), (180, 320)] {
+            let mut next = World::new(w, h, 7, SUMMER);
+            next.wake(3);
+            assert!(next.load(&text));
+            assert_eq!(next.garden.plants.len(), world.garden.plants.len());
+            assert_eq!(next.garden.bumps.len(), world.garden.bumps.len());
+            next.set_day(Day {
+                of_year: 15,
+                moon: 0.1,
+            });
+            run(&mut next, 1.0, None);
+            assert!(next.draw().px.iter().all(|&c| c != CLEAR));
+        }
+        assert!(!World::new(320, 180, 7, SUMMER).load("something else"));
+        assert!(!World::new(320, 180, 7, SUMMER).load(""));
+    }
+
+    #[test]
+    fn hold_pick_and_click_uses_a_tool() {
+        let mut world = World::new(320, 180, 7, SUMMER);
+        world.wake(2);
+        world.hold(100.0, 100.0);
+        world.let_go(100.0, 100.0);
+        // The second part, on the right, holds the seeds.
+        world.click(121.0, 93.0);
+        assert_eq!(world.wheel.tool, Some(Tool::Seeds));
+        world.click(60.0, 150.0);
+        world.click(80.0, 150.0);
+        assert_eq!((world.garden.plants.len(), world.changes), (2, 2));
+        run(&mut world, 11.0, None);
+        world.click(90.0, 150.0);
+        assert_eq!(world.garden.plants.len(), 2, "the tool should be gone");
     }
 
     #[test]

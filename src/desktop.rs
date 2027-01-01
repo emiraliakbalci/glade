@@ -1,6 +1,7 @@
 //! Everything that talks to Windows: the wallpaper window, the tray icon, the
 //! mouse, and knowing when nobody can see the desktop.
 
+use std::ffi::c_void;
 use std::mem::{size_of, zeroed};
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
@@ -11,13 +12,14 @@ use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::SystemInformation::GetLocalTime;
 use windows_sys::Win32::System::Threading::CreateMutexW;
+use windows_sys::Win32::UI::Accessibility::AccessibleObjectFromWindow;
 use windows_sys::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON};
 use windows_sys::Win32::UI::Shell::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
-use windows_sys::core::{BOOL, PCWSTR, w};
+use windows_sys::core::{BOOL, GUID, PCWSTR, w};
 
 const CONTROL_CLASS: PCWSTR = w!("GladeControl");
 const WALLPAPER_CLASS: PCWSTR = w!("GladeWallpaper");
@@ -498,40 +500,220 @@ pub fn wait(ms: u32) -> bool {
     }
 }
 
-/// Notices short clicks. Holding or dragging the mouse does not count, so
-/// selecting icons with a frame never throws anything.
-#[derive(Default)]
-pub struct Clicks {
-    pressed: Option<(std::time::Instant, (i32, i32))>,
+/// What the player did with the left mouse button on the bare desktop.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Press {
+    Click(i32, i32),
+    /// Held still for a moment.
+    Hold(i32, i32),
+    /// Let go after holding.
+    LetGo(i32, i32),
 }
 
-impl Clicks {
+/// Notices clicks and holding. Dragging does not count, and neither does
+/// anything that starts on an icon.
+#[derive(Default)]
+pub struct Button {
+    pressed: Option<(std::time::Instant, (i32, i32))>,
+    holding: bool,
+    /// The mouse was already over the desktop at the last look.
+    over: bool,
+}
+
+impl Button {
     /// `mouse` is the place over the bare desktop, if it is there.
-    pub fn look(&mut self, mouse: Option<(i32, i32)>) -> Option<(i32, i32)> {
+    pub fn look(&mut self, mouse: Option<(i32, i32)>) -> Option<Press> {
         let state = unsafe {
             let swapped = GetSystemMetrics(SM_SWAPBUTTON) != 0;
             GetAsyncKeyState(i32::from(if swapped { VK_RBUTTON } else { VK_LBUTTON }))
         };
-        let down = state < 0;
-        let between = state & 1 != 0;
-        let now = std::time::Instant::now();
+        self.next(state < 0, state & 1 != 0, mouse, is_on_icon)
+    }
+
+    /// `between` tells that it was pressed since the last look.
+    fn next(
+        &mut self,
+        down: bool,
+        between: bool,
+        mouse: Option<(i32, i32)>,
+        on_icon: impl Fn() -> bool,
+    ) -> Option<Press> {
         let Some(at) = mouse else {
-            self.pressed = None;
+            *self = Self::default();
             return None;
         };
-        match self.pressed {
-            None if down && between => {
-                self.pressed = Some((now, at));
-                None
+        let was_over = std::mem::replace(&mut self.over, true);
+        if self.holding {
+            if down {
+                return None;
             }
-            // Pressed and let go between two looks.
-            None if between => Some(at),
-            Some((since, from)) if !down => {
-                self.pressed = None;
-                let still = (at.0 - from.0).abs() < 8 && (at.1 - from.1).abs() < 8;
-                (still && since.elapsed().as_millis() < 350).then_some(at)
-            }
-            _ => None,
+            *self = Self::default();
+            return Some(Press::LetGo(at.0, at.1));
         }
+        let Some((since, from)) = self.pressed else {
+            if down && between {
+                if !on_icon() {
+                    self.pressed = Some((std::time::Instant::now(), at));
+                }
+            } else if between && was_over && !on_icon() {
+                // Pressed and let go between two looks.
+                return Some(Press::Click(at.0, at.1));
+            }
+            return None;
+        };
+        let still = (at.0 - from.0).abs() < 8 && (at.1 - from.1).abs() < 8;
+        let long = since.elapsed().as_millis();
+        if !down {
+            self.pressed = None;
+            return (still && long < 400).then_some(Press::Click(at.0, at.1));
+        }
+        if !still {
+            // A drag. Wait for the next press.
+            self.pressed = None;
+        } else if long >= 400 {
+            self.pressed = None;
+            self.holding = true;
+            end_desktop_press();
+            return Some(Press::Hold(at.0, at.1));
+        }
+        None
+    }
+}
+
+/// The list that holds the desktop icons.
+unsafe fn icon_list() -> Option<HWND> {
+    unsafe extern "system" fn find(hwnd: HWND, lp: LPARAM) -> BOOL {
+        unsafe {
+            let view = FindWindowExW(hwnd, null_mut(), w!("SHELLDLL_DefView"), null());
+            if view.is_null() {
+                return 1;
+            }
+            *(lp as *mut HWND) = FindWindowExW(view, null_mut(), w!("SysListView32"), null());
+            0
+        }
+    }
+    let mut list: HWND = null_mut();
+    unsafe { EnumWindows(Some(find), &mut list as *mut HWND as LPARAM) };
+    (!list.is_null()).then_some(list)
+}
+
+/// True when the mouse is on a desktop icon. This asks the same part of
+/// Windows that screen readers use, because it does not depend on which icons
+/// were selected before.
+fn is_on_icon() -> bool {
+    unsafe {
+        let mut at = POINT { x: 0, y: 0 };
+        GetCursorPos(&mut at);
+        icon_list().is_some_and(|list| icon_at(list, at) != 0)
+    }
+}
+
+/// The number of the icon at this place on the screen, or 0.
+unsafe fn icon_at(list: HWND, at: POINT) -> usize {
+    const IACCESSIBLE: GUID = GUID::from_u128(0x618736e0_3c3d_11cf_810c_00aa00389b71);
+    /// Places in the function table of `IAccessible`.
+    const RELEASE: usize = 2;
+    const HIT_TEST: usize = 24;
+    const NUMBER: u16 = 3;
+    const OBJECT: u16 = 9;
+    #[repr(C)]
+    struct Variant {
+        kind: u16,
+        unused: [u16; 3],
+        value: [usize; 2],
+    }
+    type Object = *mut *const [*const c_void; 28];
+    type Release = unsafe extern "system" fn(Object) -> u32;
+    type HitTest = unsafe extern "system" fn(Object, i32, i32, *mut Variant) -> i32;
+    unsafe {
+        let mut object: *mut c_void = null_mut();
+        let client = OBJID_CLIENT as u32;
+        if AccessibleObjectFromWindow(list, client, &IACCESSIBLE, &mut object) < 0
+            || object.is_null()
+        {
+            return 0;
+        }
+        let object = object as Object;
+        let mut hit: Variant = zeroed();
+        let hit_test: HitTest = std::mem::transmute((&**object)[HIT_TEST]);
+        let answer = hit_test(object, at.x, at.y, &mut hit);
+        let release: Release = std::mem::transmute((&**object)[RELEASE]);
+        release(object);
+        match hit.kind {
+            NUMBER if answer == 0 => hit.value[0] as u32 as usize,
+            OBJECT if answer == 0 && hit.value[0] != 0 => {
+                let child = hit.value[0] as Object;
+                let release: Release = std::mem::transmute((&**child)[RELEASE]);
+                release(child);
+                1
+            }
+            _ => 0,
+        }
+    }
+}
+
+/// Tells the desktop that the button is up, so that it does not draw its blue
+/// selection frame while the wheel is open.
+fn end_desktop_press() {
+    unsafe {
+        let Some(list) = icon_list() else { return };
+        let mut at = POINT { x: 0, y: 0 };
+        GetCursorPos(&mut at);
+        ScreenToClient(list, &mut at);
+        let place = ((at.y & 0xFFFF) << 16 | (at.x & 0xFFFF)) as LPARAM;
+        PostMessageW(list, WM_LBUTTONUP, 0, place);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    const AT: Option<(i32, i32)> = Some((500, 400));
+
+    fn press(long: u64, to: (i32, i32), icon: bool) -> (Option<Press>, Option<Press>) {
+        let mut b = Button::default();
+        assert_eq!(b.next(true, true, AT, || icon), None);
+        std::thread::sleep(Duration::from_millis(long));
+        let during = b.next(true, false, Some(to), || icon);
+        (during, b.next(false, false, Some(to), || icon))
+    }
+
+    #[test]
+    fn short_presses_are_clicks_but_not_on_icons_or_when_dragging() {
+        assert_eq!(press(5, (502, 400), false).1, Some(Press::Click(502, 400)));
+        assert_eq!(press(5, (502, 400), true), (None, None));
+        assert_eq!(press(5, (590, 400), false), (None, None));
+        // So quick that the button is already up.
+        let mut b = Button::default();
+        // The first one closed a window that was in front.
+        assert_eq!(b.next(false, true, AT, || false), None);
+        let quick = b.next(false, true, AT, || false);
+        assert_eq!(quick, Some(Press::Click(500, 400)));
+    }
+
+    /// Needs a real desktop: `cargo test desktop_icons -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn desktop_icons_are_found() {
+        use_real_pixels();
+        let list = unsafe { icon_list() }.expect("no desktop");
+        let mut slowest = 0;
+        for y in (40..1040).step_by(100) {
+            for x in (40..1900).step_by(115) {
+                let start = std::time::Instant::now();
+                let icon = unsafe { icon_at(list, POINT { x, y }) };
+                slowest = slowest.max(start.elapsed().as_micros());
+                print!("{icon:4}");
+            }
+            println!();
+        }
+        println!("slowest answer: {slowest} microseconds");
+    }
+
+    #[test]
+    fn holding_an_icon_opens_nothing() {
+        assert_eq!(press(420, (500, 400), true), (None, None));
     }
 }

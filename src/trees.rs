@@ -157,6 +157,47 @@ pub fn oak(x: i32, y: i32, scale: f32, leaf: Ramp, trunk: Ramp, season: &Season)
     }
 }
 
+/// A round bush with berries, green all year.
+pub fn bush(x: i32, y: i32, scale: f32, season: &Season) -> Tree {
+    let mut parts = Vec::new();
+    for (i, (bx, by, rx, ry)) in [
+        (-5.0, -4.0, 6.0, 4.5),
+        (5.0, -4.0, 6.5, 5.0),
+        (0.0, -6.5, 7.0, 5.0),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let (rx, ry) = (rx * scale, ry * scale);
+        let (w, h) = (rx.ceil() as i32, ry.ceil() as i32);
+        let mut c = Canvas::new(w * 2, h * 2);
+        let salt = x * 5 + i as i32 * 77;
+        c.ellipse((w as f32, h as f32), (rx, ry), |px, py, u, v| {
+            if scale > 0.5 && hash(px + salt, py + 600) < 0.08 {
+                return Ramp::Detail.nth(4);
+            }
+            let patch = hash((px >> 1) + salt, py >> 1) * 0.35;
+            Ramp::Leaf.at(0.35 + u * 0.16 - v * 0.42 + patch)
+        });
+        snow_on_top(&mut c, season.snow * 2.2 * scale, salt);
+        parts.push(Part {
+            sprite: c,
+            dx: (bx * scale) as i32 - w,
+            dy: (by * scale) as i32 - h,
+            leaves: true,
+            phase: x as f32 + i as f32,
+        });
+    }
+    Tree {
+        x,
+        y,
+        height: 13.0 * scale,
+        sway: 0.6 * scale,
+        autumn: None,
+        parts,
+    }
+}
+
 /// Draws the wood of a tree, with the foot in the middle of the bottom row.
 struct Limbs {
     canvas: Canvas,

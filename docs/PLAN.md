@@ -77,9 +77,33 @@ Not checked: real clicks. Throwing the stick was only tested with a pretend clic
 
 Notes: the fox comes around sunset and may sleep here at night. Cat and dog go home when it gets dark.
 
-### Round 4: the tool wheel and first powers
+### Round 4: the tool wheel, first powers and saving (built 2027-01-01)
+
+Answers (2027-01-01):
+
+- **Powers:** rain cloud (snow in winter), seeds, treats, dig and raise.
+- **Using a power:** it hangs at the mouse and each click uses it once. It goes away with the empty middle of the wheel or after ten quiet seconds.
+- **Growing:** a sprout within a minute, a small tree the next day, a big one after about a week. Rain helps.
+- **Saving:** moved here from round 6. Plants, ground, ponds and trust are kept in one small file on the computer.
+- **Wheel look:** A, the wooden ring (`docs/sketches/wheel.html`).
+- **Which plant:** a surprise: flower patch, berry bush, pine or leafy tree.
+- **Removing:** the shovel. Digging on a planted plant takes it out, raising fills a hole, digging flattens a hill. The first trees and the big pond always stay.
+
+Built (2027-01-01). What changed from the plan, and why:
+
+- Flowers and bushes grow faster than trees: flowers within a few hours, bushes in about a day. Otherwise the first days would look empty.
+- A fresh seed shows a small patch of earth, so you can see where you planted.
+- There is a limit: 60 plants, 14 of them trees, and 14 hills or hollows. It keeps the clearing open and light to run.
+- Planted things also grow while Glade is closed.
+- Cats do not care for treats. Everyone else comes for them, and sleeping animals may wake up.
+- Snowdrops: planted flowers turn white in winter instead of disappearing.
+- Clicking or holding a desktop icon no longer reaches the forest. Before, it could throw the dog's stick.
+- A save file that cannot be read is kept as `forest.old` and a new forest starts.
+
+Not checked: the wheel with a real mouse, Windows 11, several screens.
+
 ### Round 5: weather and soft balance
-### Round 6: the forest remembers (saving, settings, start with Windows)
+### Round 6: settings and start with Windows
 ### Round 7: optimization and first GitHub release
 
 ## Later ideas

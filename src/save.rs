@@ -1,0 +1,34 @@
+//! Keeps the forest in one small text file on this computer.
+
+use std::path::PathBuf;
+use std::{env, fs, io};
+
+/// `GLADE_HOME` can name another folder, which is useful for checking.
+fn folder() -> Option<PathBuf> {
+    env::var_os("GLADE_HOME").map(PathBuf::from).or_else(|| {
+        let base = env::var_os("APPDATA").or_else(|| env::var_os("HOME"))?;
+        Some(PathBuf::from(base).join("Glade"))
+    })
+}
+
+pub fn read() -> io::Result<String> {
+    let folder = folder().ok_or(io::ErrorKind::NotFound)?;
+    fs::read_to_string(folder.join("forest.txt"))
+}
+
+/// Writes a new file first and then swaps it in, so that a power cut never
+/// leaves half a forest.
+pub fn write(text: &str) -> io::Result<()> {
+    let folder = folder().ok_or(io::ErrorKind::NotFound)?;
+    fs::create_dir_all(&folder)?;
+    let fresh = folder.join("forest.new");
+    fs::write(&fresh, text)?;
+    fs::rename(fresh, folder.join("forest.txt"))
+}
+
+/// Puts a file that could not be understood aside instead of losing it.
+pub fn set_aside() {
+    if let Some(folder) = folder() {
+        let _ = fs::rename(folder.join("forest.txt"), folder.join("forest.old"));
+    }
+}

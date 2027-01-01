@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Tool wheel sketches</title>
+<style>
+body{margin:0;background:#22252a;color:#eee;font:18px/1.5 "Segoe UI",sans-serif}
+section{max-width:1278px;margin:0 auto;padding:24px 0}
+h2{margin:0 0 4px;font-weight:600}p{margin:0 0 12px;color:#bbb}
+canvas{display:block;width:100%;image-rendering:pixelated;border-radius:6px}
+</style></head><body>
+<section><h2>A. Wooden ring</h2><p>A carved ring, like a slice of a tree. The tool under your mouse lights up.</p><canvas id="a" width="213" height="80"></canvas></section>
+<section><h2>B. Floating bubbles</h2><p>Each tool sits in its own bubble. The forest stays visible in between.</p><canvas id="b" width="213" height="80"></canvas></section>
+<section><h2>C. Flower</h2><p>The tools are on the petals of a big flower that opens when you hold the mouse.</p><canvas id="c" width="213" height="80"></canvas></section>
+<script>
+const I={
+rain:['...www.....','..wwwww....','.wwwwwwww..','wwwwwwwwwww','.ccccccccc.','..b..b..b..','.b..b..b...'],
+seed:['..g...gg.','.ggg.ggg.','..ggggg..','....G....','....G....','..ddddd..','.ddddddd.'],
+treat:['......g.g','.....ggg.','....oogg.','...oooo..','..oOoo...','.ooo.....','oo.......'],
+dig:['.......dd','......dd.','.....d...','....d....','.s.d.....','sssd.....','ssSs.....','.sSs.....'],
+raise:['....y....','...yyy...','..yyyyy..','....y....','.........','...ggg...','.ggggggg.','GGGGGGGGG']};
+const K={w:'#ffffff',c:'#b9d3e2',b:'#3786b4',g:'#459146',G:'#2d6a3b',d:'#633f2b',o:'#e58f39',O:'#c4662a',s:'#c3cdd8',S:'#8b98a8',y:'#ffd75e'};
+const T=Object.keys(I),bg=new Image;
+bg.onload=()=>['a','b','c'].forEach(id=>{
+ const g=document.getElementById(id).getContext('2d');g.drawImage(bg,-40,-92);
+ const P=(x,y,c)=>{g.fillStyle=c;g.fillRect(x,y,1,1)},cx=106,cy=40;
+ const disc=(x,y,r,f)=>{for(let j=-r;j<=r;j++)for(let i=-r;i<=r;i++){const d=i*i+j*j;if(d<r*r+r*.6){const c=f(i,j,Math.sqrt(d));c&&P(x+i,y+j,c)}}};
+ const at=T.map((_,i)=>{const t=-Math.PI/2+i*Math.PI*2/5;return[Math.round(cx+Math.cos(t)*23),Math.round(cy+Math.sin(t)*23),t]});
+ const pick=1;
+ if(id=='a'){
+  disc(cx,cy+1,35,()=>'#43291f');
+  disc(cx,cy,34,(i,j,d)=>{if(d<11)return d>9.5?'#43291f':'#d9b27c';if(d>32.5)return'#43291f';if(d>30.5)return'#633f2b';
+   const t=(Math.atan2(j,i)+Math.PI/2+Math.PI*2+Math.PI/5)%(Math.PI*2),s=Math.floor(t/(Math.PI*2/5)),e=t%(Math.PI*2/5);
+   if(e*d<1)return'#85583a';return s==pick?'#f6dca0':(Math.round(d*.9)%5==0?'#b98b58':'#c99a66')})}
+ if(id=='b')at.forEach(([x,y],i)=>{const r=i==pick?11:9;disc(x,y+1,r,()=>'#2c4a5e');disc(x,y,r,(a,b,d)=>d>r-.9?'#ffffff':i==pick?'#fff3c4':(a<-2&&b<-4&&d>r-3?'#ffffff':'#dcebf0'))});
+ if(id=='c'){at.forEach(([x,y],i)=>{disc(x,y+1,13,()=>'#7a2f4a');disc(x,y,13,(a,b,d)=>d>12?'#a8476a':i==pick?'#ffe3ea':d>9?'#e98fac':'#f2b0c4')});disc(cx,cy,10,(a,b,d)=>d>9?'#94401f':(a+b)&1?'#f6b953':'#ffd75e')}
+ T.forEach((n,i)=>{const s=I[n],w=s[0].length;s.forEach((r,j)=>[...r].forEach((c,k)=>K[c]&&P(at[i][0]-(w>>1)+k,at[i][1]-(s.length>>1)+j,K[c])))});
+ if(id!='c')for(let k=-2;k<=2;k++){if(id=='b'&&k==-2)disc(cx,cy,6,(a,b,d)=>d>5?'#fff':'#dcebf0');P(cx+k,cy+k,'#94401f');P(cx+k,cy-k,'#94401f')}
+});bg.src='summer.png';
+</script></body></html>

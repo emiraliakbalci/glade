@@ -339,6 +339,7 @@ mod tests {
             top: 133.0,
             bottom: 161.0,
             pond: (212.0, 146.0, 55.0, 10.0),
+            pools: Vec::new(),
             beds: Vec::new(),
             perches: Vec::new(),
             horizon: 92.0,

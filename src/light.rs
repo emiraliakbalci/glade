@@ -136,7 +136,13 @@ pub fn palette(day: &Day, hour: f32) -> Vec<u32> {
         }
     }
     for (i, c) in all.iter_mut().enumerate() {
-        let shines = [Ramp::Star, Ramp::Moon, Ramp::Firefly];
+        let shines = [
+            Ramp::Star,
+            Ramp::Moon,
+            Ramp::Firefly,
+            Ramp::Wood,
+            Ramp::Tool,
+        ];
         if shines.iter().any(|r| r.has(i as u8)) {
             continue;
         }

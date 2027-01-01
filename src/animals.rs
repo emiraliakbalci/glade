@@ -4,6 +4,7 @@
 use crate::art::{Canvas, Dice, Ramp, hash};
 use crate::sprites::{self, Sprite};
 use std::f32::consts::{PI, TAU};
+use std::fmt::Write;
 
 /// The places in the forest that animals know about.
 pub struct Place {
@@ -13,6 +14,8 @@ pub struct Place {
     pub bottom: f32,
     /// Middle and size of the pond.
     pub pond: (f32, f32, f32, f32),
+    /// Deep hollows that the player dug.
+    pub pools: Vec<(f32, f32, f32, f32)>,
     /// Sleeping places. The first one is for deer.
     pub beds: Vec<(f32, f32)>,
     pub perches: Vec<Perch>,
@@ -30,8 +33,17 @@ pub struct Perch {
 
 impl Place {
     pub fn in_pond(&self, x: f32, y: f32) -> bool {
-        let (px, py, rx, ry) = self.pond;
-        ((x - px) / (rx + 8.0)).powi(2) + ((y - py) / (ry + 3.0)).powi(2) < 1.0
+        self.water_at(x, y).is_some()
+    }
+
+    /// The middle line of the water at this spot, if there is any.
+    fn water_at(&self, x: f32, y: f32) -> Option<f32> {
+        let wet = |(px, py, rx, ry): (f32, f32, f32, f32), side: f32, deep: f32| {
+            let far = ((x - px) / (rx + side)).powi(2) + ((y - py) / (ry + deep)).powi(2);
+            (far < 1.0).then_some(py)
+        };
+        let pools = self.pools.iter();
+        wet(self.pond, 8.0, 3.0).or_else(|| pools.copied().find_map(|p| wet(p, 5.0, 1.5)))
     }
 }
 
@@ -117,7 +129,19 @@ enum Mission {
     Stalk(f32, f32),
     Crouch(f32, f32),
     Pounce,
+    /// On the way to a treat.
+    Treat(f32, f32),
 }
+
+pub struct Treat {
+    pub x: f32,
+    pub y: f32,
+    look: i32,
+    age: f32,
+}
+
+/// Names of the kinds in the save file, in the order of `Kind`.
+const NAMES: [&str; 6] = ["rabbit", "deer", "bird", "fox", "cat", "dog"];
 
 /// The stick that the dog plays with.
 struct Stick {
@@ -193,6 +217,7 @@ pub struct Life {
     /// How much each kind trusts the mouse, from 0.0 to 1.0.
     trust: [f32; 6],
     stick: Option<Stick>,
+    pub treats: Vec<Treat>,
     /// Small things a cat could sneak up on.
     prey: Vec<(f32, f32)>,
     /// How many animals the forest would like to have now.
@@ -219,6 +244,7 @@ impl Life {
             // Cats and dogs already know people.
             trust: [0.0, 0.0, 0.0, 0.0, 0.3, 0.45],
             stick: None,
+            treats: Vec::new(),
             prey: Vec::new(),
             wanted: 0,
             until_change: f32::INFINITY,
@@ -386,6 +412,10 @@ impl Life {
         });
         self.animals = animals;
 
+        for t in &mut self.treats {
+            t.age += dt;
+        }
+        self.treats.retain(|t| t.age < 600.0);
         for t in &mut self.tracks {
             t.age += dt;
         }
@@ -405,6 +435,11 @@ impl Life {
             self.until_change = self.dice.roll(50.0, 110.0);
             let most = if mood.snow > 0.3 { 3.99 } else { 5.99 };
             self.wanted = self.dice.roll(0.6, most) as usize;
+        }
+        // The smell of food brings guests sooner.
+        if !self.treats.is_empty() && !night {
+            self.until_visit = self.until_visit.min(5.0);
+            self.wanted = self.wanted.max(if mood.snow > 0.3 { 3 } else { 4 });
         }
         self.until_visit -= dt;
         if self.until_visit <= 0.0 {
@@ -636,7 +671,13 @@ impl Life {
             Act::Walk | Act::Run => self.travel(a, dt, place, mood),
             _ => {
                 a.wait -= dt;
-                if a.act == Act::Sleep && mood.dark < 0.3 {
+                if a.act == Act::Sleep && self.smells(a).is_some() {
+                    // Food is worth waking up for.
+                    if self.dice.chance(dt * 0.25) {
+                        a.act = Act::Look;
+                        a.wait = 1.2;
+                    }
+                } else if a.act == Act::Sleep && mood.dark < 0.3 {
                     if a.wait <= 0.0 {
                         a.bed = None;
                         a.act = Act::Look;
@@ -700,9 +741,8 @@ impl Life {
         }
         let step = step.min(far);
         let (mut x, mut y) = (a.x + dx / far * step, a.y + dy / far * step);
-        if place.in_pond(x, y) {
+        if let Some(py) = place.water_at(x, y) {
             // Walk around the water on the nearer side.
-            let (_, py, _, _) = place.pond;
             let down = if a.y < py - 2.0 { -1.0 } else { 1.0 };
             x = a.x + dx.signum() * step * 0.5;
             y = a.y + down * step;
@@ -730,6 +770,16 @@ impl Life {
 
     /// Chooses what to do next.
     fn decide(&mut self, a: &mut Animal, place: &Place, mood: Mood, hand: &Hand) {
+        if let Some((x, y)) = self.smells(a) {
+            if a.kind != Kind::Bird || (a.perch.is_none() && (a.x - x).abs() < 40.0) {
+                a.mission = Mission::Treat(x, y);
+                return;
+            } else if !place.in_pond(x + 9.0, y) {
+                a.perch = None;
+                start_flight(a, (x + 9.0, y, 0.0), 62.0);
+                return;
+            }
+        }
         let night = mood.dark > NIGHT;
         if a.kind == Kind::Bird {
             self.decide_bird(a, place, mood);
@@ -874,6 +924,75 @@ impl Life {
         dog.stay = dog.stay.max(40.0);
     }
 
+    /// Puts down a carrot, a nut or some berries.
+    pub fn drop_treat(&mut self, x: f32, y: f32) {
+        if self.treats.len() >= 8 {
+            self.treats.remove(0);
+        }
+        let look = self.dice.roll(0.0, 2.99) as i32;
+        self.treats.push(Treat {
+            x,
+            y,
+            look,
+            age: 0.0,
+        });
+    }
+
+    /// The nearest treat that this animal likes and can smell.
+    fn smells(&self, a: &Animal) -> Option<(f32, f32)> {
+        if a.kind == Kind::Cat || a.leaving {
+            return None;
+        }
+        let way = |t: &&Treat| (t.x - a.x).hypot(t.y - a.y);
+        let near = self.treats.iter().filter(|t| way(t) < 190.0);
+        let best = near.min_by(|p, q| way(p).total_cmp(&way(q)))?;
+        Some((best.x, best.y))
+    }
+
+    pub fn draw_treat(&self, f: &mut Canvas, i: usize, lift: i32) {
+        let t = &self.treats[i];
+        let (x, y) = (t.x as i32, t.y as i32 - lift);
+        let shape: &[(i32, i32, usize)] = match t.look {
+            // Tool colours: green 3, brown 5, orange 6, dark orange 7, red 11.
+            0 => &[
+                (-2, 0, 7),
+                (-1, 0, 6),
+                (0, 0, 6),
+                (0, -1, 6),
+                (1, -1, 6),
+                (2, -2, 3),
+                (3, -1, 3),
+            ],
+            1 => &[(-1, 0, 7), (0, 0, 7), (-1, -1, 5), (0, -1, 5), (1, 0, 5)],
+            _ => &[(-1, 0, 11), (1, 0, 11), (0, -1, 11), (0, -2, 3), (1, -2, 3)],
+        };
+        for &(dx, dy, c) in shape {
+            f.set(x + dx, y + dy, Ramp::Tool.nth(c));
+        }
+    }
+
+    pub fn save(&self, out: &mut String) {
+        for (name, trust) in NAMES.iter().zip(self.trust) {
+            let _ = writeln!(out, "trust {name} {trust:.3}");
+        }
+    }
+
+    /// Reads one line written by `save`. Other lines are left alone.
+    pub fn load_line(&mut self, line: &str) -> Option<()> {
+        let mut words = line.strip_prefix("trust ")?.split_whitespace();
+        let name = words.next()?;
+        let i = NAMES.iter().position(|n| *n == name)?;
+        let trust: f32 = words.next()?.parse().ok()?;
+        if trust.is_finite() {
+            self.trust[i] = trust.clamp(0.0, 1.0);
+        }
+        Some(())
+    }
+
+    pub fn feet(&self, i: usize) -> (f32, f32) {
+        (self.animals[i].x, self.animals[i].y)
+    }
+
     /// Where a cat is jumping right now.
     pub fn pounce(&self) -> Option<(f32, f32)> {
         let cat = self.animals.iter().find(|a| a.mission == Mission::Pounce);
@@ -976,6 +1095,28 @@ impl Life {
                 if a.wait <= 0.0 {
                     go(a, (x, y), Act::Run);
                     a.mission = Mission::Pounce;
+                }
+            }
+            Mission::Treat(x, y) => {
+                let here = |t: &Treat| (t.x - x).abs() < 1.0 && (t.y - y).abs() < 1.0;
+                let Some(i) = self.treats.iter().position(here) else {
+                    // Somebody else was faster.
+                    done(a, Act::Look, 1.5);
+                    return;
+                };
+                // Stop beside it, so that the head is above the food.
+                let side = if a.x < x { -1.0 } else { 1.0 };
+                let goal = feet(x + side * 5.0, y - 7.0);
+                let there = (a.x - x).abs() < 7.0 && (a.y - y).abs() < 2.0;
+                if there || travel(self, a, goal, Act::Walk) {
+                    a.left = side > 0.0;
+                    self.treats.remove(i);
+                    let trust = &mut self.trust[a.kind as usize];
+                    *trust = (*trust + 0.12).min(1.0);
+                    a.stay = a.stay.max(40.0);
+                    let (x, y) = (a.x, a.y - 15.0);
+                    self.hearts.push(Heart { x, y, age: 0.0 });
+                    done(a, Act::Eat, 3.5);
                 }
             }
             Mission::Pounce => {
@@ -1110,17 +1251,26 @@ impl Life {
         }
     }
 
-    pub fn draw_animal(&self, f: &mut Canvas, i: usize, mood: Mood, wind: impl Fn(f32) -> f32) {
+    /// `lift` is the height of the ground under its feet.
+    pub fn draw_animal(
+        &self,
+        f: &mut Canvas,
+        i: usize,
+        mood: Mood,
+        wind: impl Fn(f32) -> f32,
+        lift: i32,
+    ) {
         let a = &self.animals[i];
         let sway = match (a.act, a.perch) {
             (Act::Fly, _) | (_, None) => 0.0,
             (_, Some(p)) => wind(p.x) * p.sway,
         };
         let x = (a.x + sway).round() as i32;
-        let y = a.y.round() as i32;
+        let on_ground = a.perch.is_none() && a.act != Act::Fly;
+        let y = a.y.round() as i32 - if on_ground { lift } else { 0 };
         let (sprite, squash, legs) = a.pose();
         let w = sprites::width(sprite);
-        if a.perch.is_none() && a.act != Act::Fly {
+        if on_ground {
             let half = w / 2 - 2;
             for dx in -half..=half {
                 shade(f, x + dx, y);
@@ -1362,6 +1512,7 @@ mod tests {
             top: 133.0,
             bottom: 161.0,
             pond: (212.0, 146.0, 55.0, 10.0),
+            pools: Vec::new(),
             beds: vec![(105.0, 146.0), (52.0, 150.0), (66.0, 153.0), (290.0, 150.0)],
             perches: vec![Perch {
                 x: 75.0,
@@ -1558,6 +1709,58 @@ mod tests {
             pounces += i32::from(pounced);
         }
         assert!(pounces >= 6, "only {pounces} cats tried");
+    }
+
+    #[test]
+    fn treats_are_eaten_and_win_trust() {
+        let place = place();
+        for mood in [DAY, Mood { dark: 1.0, ..DAY }] {
+            let mut life = Life::new(4, &place, mood);
+            let before = life.trust;
+            life.drop_treat(90.0, 152.0);
+            for _ in 0..30 * 90 {
+                life.update(STEP, &place, mood, &Hand::default(), &[]);
+            }
+            assert!(life.treats.is_empty(), "nobody ate it");
+            assert!(life.trust.iter().sum::<f32>() > before.iter().sum::<f32>());
+        }
+    }
+
+    #[test]
+    fn animals_walk_around_new_pools() {
+        let mut place = place();
+        place.pools = vec![(90.0, 150.0, 21.5, 5.3), (140.0, 145.0, 15.0, 3.8)];
+        for seed in 0..4 {
+            let mut life = Life::new(seed, &place, DAY);
+            for i in 0..30 * 60 * 8 {
+                if i % 900 == 0 {
+                    life.drop_treat(30.0 + (i / 900 * 53 % 120) as f32, 137.0);
+                }
+                life.update(STEP, &place, DAY, &Hand::default(), &[]);
+                for a in &life.animals {
+                    let wet = a.act != Act::Fly && place.in_pond(a.x, a.y);
+                    assert!(
+                        !wet,
+                        "{:?} {:?} {:?} at {},{}",
+                        a.kind, a.act, a.mission, a.x, a.y
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn trust_can_be_saved() {
+        let mut life = Life::empty();
+        life.trust = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6];
+        let mut text = String::new();
+        life.save(&mut text);
+        let mut back = Life::empty();
+        for line in text.lines() {
+            assert!(back.load_line(line).is_some());
+        }
+        assert_eq!(back.trust, life.trust);
+        assert!(back.load_line("plant oak 1 2 3").is_none());
     }
 
     #[test]

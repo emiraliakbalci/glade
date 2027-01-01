@@ -7,10 +7,15 @@ mod bugs;
 mod clock;
 #[cfg(windows)]
 mod desktop;
+mod garden;
+mod grass;
 mod light;
 mod night;
+#[cfg(windows)]
+mod save;
 mod sprites;
 mod trees;
+mod wheel;
 mod world;
 
 use clock::Day;
@@ -39,7 +44,8 @@ fn main() {
         ["--always"] => run(true),
         _ => {
             eprintln!("Use: glade [--always | --quit | --snapshot FILE.bmp [OPTION=VALUE]...]");
-            eprintln!("Options: date=2027-06-21 hour=22.5 seconds=5 mouse=160,150 seed=1");
+            eprintln!("Options: date=2027-06-21 hour=22.5 seconds=5 mouse=160,150 seed=1 age=7");
+            eprintln!("  wheel=100,80 use=TOOL,X,Y (0 rain, 1 seeds, 2 treats, 3 dig, 4 raise)");
             2
         }
     };
@@ -49,7 +55,8 @@ fn main() {
 /// Saves one picture of the world to a file, for checking and for the README.
 fn snapshot(path: &str, options: &[&str]) -> i32 {
     let (mut seconds, mut hour, mut date, mut mouse) = (5.0, 12.5, (2027, 6, 21), None);
-    let mut seed = 1;
+    let (mut seed, mut age, mut wheel) = (1, 0.0, None);
+    let mut uses = Vec::new();
     for option in options {
         let (name, value) = option.split_once('=').unwrap_or((option, ""));
         let sign = if name == "date" { '-' } else { ',' };
@@ -59,6 +66,11 @@ fn snapshot(path: &str, options: &[&str]) -> i32 {
             ("hour", Some([v])) => hour = v.rem_euclid(24.0),
             ("mouse", Some([x, y])) => mouse = Some((*x, *y)),
             ("seed", Some([v])) => seed = *v as i32,
+            ("age", Some([v])) => age = *v as f64,
+            ("wheel", Some([x, y])) => wheel = Some((*x, *y)),
+            ("use", Some([t, x, y])) if (0.0..5.0).contains(t) => {
+                uses.push((wheel::TOOLS[*t as usize], *x, *y));
+            }
             ("date", Some([y, m, d])) if (1.0..=12.0).contains(m) => {
                 date = (*y as i32, *m as i32, *d as i32);
             }
@@ -73,6 +85,21 @@ fn snapshot(path: &str, options: &[&str]) -> i32 {
     let mut world = World::new(w, h, 60 / scale, day);
     world.hour = hour;
     world.wake(seed);
+    world.grow(1.0e6);
+    // Rain and treats come last: they are about the moment.
+    let (now, before): (Vec<_>, Vec<_>) = uses
+        .into_iter()
+        .partition(|u| matches!(u.0, wheel::Tool::Rain | wheel::Tool::Treats));
+    for (tool, x, y) in before {
+        world.use_tool(tool, x, y);
+    }
+    world.grow(1.0e6 + age * 86_400.0);
+    for (tool, x, y) in now {
+        world.use_tool(tool, x, y);
+    }
+    if let Some((x, y)) = wheel {
+        world.hold(x, y);
+    }
     for _ in 0..(seconds * 30.0) as i32 {
         world.update(1.0 / 30.0, mouse);
     }
@@ -149,6 +176,19 @@ fn glide(from: f32, to: f32, part: f32) -> f32 {
     (from + way * part).rem_euclid(24.0)
 }
 
+/// Seconds since 1970.
+#[cfg(windows)]
+fn unix_time() -> f64 {
+    let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    since.map_or(0.0, |d| d.as_secs_f64())
+}
+
+#[cfg(windows)]
+fn keep(world: &World) {
+    // A full disk must not stop the forest. It tries again a minute later.
+    let _ = save::write(&world.save());
+}
+
 /// Runs the wallpaper until the user closes it. `always` keeps drawing even
 /// when the desktop is hidden, which is only useful for checking.
 #[cfg(windows)]
@@ -179,8 +219,14 @@ fn run(always: bool) -> i32 {
         let mut world = World::new(w, h, (screen.covered + scale - 1) / scale, day);
         world.hour = wanted_hour(&day, clock);
         world.wake(d * 100_000 + (clock * 3600.0) as i32);
+        match save::read() {
+            Ok(text) if world.load(&text) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            _ => save::set_aside(),
+        }
         let mut last_mouse = None;
-        let mut clicks = desktop::Clicks::default();
+        let mut button = desktop::Button::default();
+        let mut saved = (world.changes, Instant::now());
         let mut palette = world.palette();
         let mut palette_hour = world.hour;
         let mut shown_day = day.of_year;
@@ -195,16 +241,34 @@ fn run(always: bool) -> i32 {
             if first || now - last_look > Duration::from_millis(500) {
                 last_look = now;
                 if !wallpaper.still_fits() {
+                    keep(&world);
                     break;
+                }
+                // Soon after every change, and once a minute for the rest.
+                let wait = if world.changes == saved.0 { 60 } else { 3 };
+                if now - saved.1 > Duration::from_secs(wait) {
+                    keep(&world);
+                    saved = (world.changes, now);
                 }
                 hidden = !always && wallpaper.is_hidden();
             }
             let resting = hidden || desktop::paused();
+            if resting {
+                // Clicks on other windows are none of our business.
+                button.look(None);
+            }
             if first || !resting {
                 let mouse = wallpaper.mouse();
-                if let Some((x, y)) = clicks.look(mouse) {
-                    world.click(x as f32 / scale as f32, y as f32 / scale as f32);
+                let small = |x: i32, y: i32| (x as f32 / scale as f32, y as f32 / scale as f32);
+                match button.look(mouse) {
+                    Some(desktop::Press::Click(x, y)) => world.click(small(x, y).0, small(x, y).1),
+                    Some(desktop::Press::Hold(x, y)) => world.hold(small(x, y).0, small(x, y).1),
+                    Some(desktop::Press::LetGo(x, y)) => {
+                        world.let_go(small(x, y).0, small(x, y).1);
+                    }
+                    None => {}
                 }
+                world.grow(unix_time());
                 if mouse.is_some() {
                     lively_until = now + Duration::from_secs(2);
                 }
@@ -251,6 +315,7 @@ fn run(always: bool) -> i32 {
             };
             let spent = now.elapsed().as_millis() as u32;
             if !desktop::wait(pace - spent.min(pace - 1)) {
+                keep(&world);
                 return 0;
             }
         }
