@@ -1,0 +1,498 @@
+//! Everything that talks to Windows: the wallpaper window, the tray icon, the
+//! mouse, and knowing when nobody can see the desktop.
+
+use std::mem::{size_of, zeroed};
+use std::ptr::{null, null_mut};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
+
+use windows_sys::Win32::Foundation::*;
+use windows_sys::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
+use windows_sys::Win32::Graphics::Gdi::*;
+use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::System::SystemInformation::GetLocalTime;
+use windows_sys::Win32::System::Threading::CreateMutexW;
+use windows_sys::Win32::UI::HiDpi::{
+    DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
+};
+use windows_sys::Win32::UI::Shell::*;
+use windows_sys::Win32::UI::WindowsAndMessaging::*;
+use windows_sys::core::{BOOL, PCWSTR, w};
+
+const CONTROL_CLASS: PCWSTR = w!("GladeControl");
+const WALLPAPER_CLASS: PCWSTR = w!("GladeWallpaper");
+const TRAY_MESSAGE: u32 = WM_APP + 1;
+const TRAY_ID: u32 = 1;
+const MENU_PAUSE: usize = 1;
+const MENU_QUIT: usize = 2;
+const MENU_TIMES: usize = 10;
+
+static PAUSED: AtomicBool = AtomicBool::new(false);
+static TIME_CHOICE: AtomicUsize = AtomicUsize::new(0);
+static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
+
+/// Pixels of the tray icon, 32 by 32, as 0xAARRGGBB.
+pub type Icon = [u32; 32 * 32];
+
+static ICON: std::sync::OnceLock<Icon> = std::sync::OnceLock::new();
+
+pub fn paused() -> bool {
+    PAUSED.load(Ordering::Relaxed)
+}
+
+/// Which time of day the forest shows.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum TimeChoice {
+    Clock,
+    Morning,
+    Day,
+    Evening,
+    Night,
+}
+
+/// The choices in the order of the menu.
+const TIMES: [(TimeChoice, PCWSTR); 5] = [
+    (TimeChoice::Clock, w!("Follow my clock")),
+    (TimeChoice::Morning, w!("Morning")),
+    (TimeChoice::Day, w!("Day")),
+    (TimeChoice::Evening, w!("Evening")),
+    (TimeChoice::Night, w!("Night")),
+];
+
+pub fn time_choice() -> TimeChoice {
+    TIMES[TIME_CHOICE.load(Ordering::Relaxed)].0
+}
+
+/// The local date as year, month and day, and the hour with its fraction.
+pub fn now() -> ((i32, i32, i32), f32) {
+    unsafe {
+        let mut t = zeroed();
+        GetLocalTime(&mut t);
+        let hour = t.wHour as f32 + t.wMinute as f32 / 60.0 + t.wSecond as f32 / 3600.0;
+        ((t.wYear as i32, t.wMonth as i32, t.wDay as i32), hour)
+    }
+}
+
+/// Uses real screen pixels, whatever the display scaling is.
+pub fn use_real_pixels() {
+    unsafe {
+        SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    }
+}
+
+/// Returns false when Glade is already running.
+pub fn claim_single_instance() -> bool {
+    unsafe {
+        // The handle is kept until the program ends, on purpose.
+        let mutex = CreateMutexW(null(), 1, w!("Local\\GladeWallpaperRunning"));
+        !mutex.is_null() && GetLastError() != ERROR_ALREADY_EXISTS
+    }
+}
+
+/// Asks a running Glade to close. Returns false when there is none.
+pub fn ask_running_to_quit() -> bool {
+    unsafe {
+        let window = FindWindowW(CONTROL_CLASS, null());
+        !window.is_null() && PostMessageW(window, WM_CLOSE, 0, 0) != 0
+    }
+}
+
+/// The main screen, in real pixels.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Screen {
+    x: i32,
+    y: i32,
+    pub w: i32,
+    pub h: i32,
+    /// Height hidden by a taskbar at the bottom.
+    pub covered: i32,
+}
+
+pub fn main_screen() -> Option<Screen> {
+    unsafe {
+        let monitor = MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY);
+        let mut info: MONITORINFO = zeroed();
+        info.cbSize = size_of::<MONITORINFO>() as u32;
+        if GetMonitorInfoW(monitor, &mut info) == 0 {
+            return None;
+        }
+        let (all, work) = (info.rcMonitor, info.rcWork);
+        Some(Screen {
+            x: all.left,
+            y: all.top,
+            w: all.right - all.left,
+            h: all.bottom - all.top,
+            covered: all.bottom - work.bottom,
+        })
+    }
+}
+
+/// The hidden window that owns the tray icon and receives its clicks.
+pub struct Control {
+    window: HWND,
+}
+
+impl Control {
+    pub fn new(icon: Icon) -> Option<Self> {
+        let _ = ICON.set(icon);
+        unsafe {
+            TASKBAR_CREATED.store(
+                RegisterWindowMessageW(w!("TaskbarCreated")),
+                Ordering::Relaxed,
+            );
+            register_class(CONTROL_CLASS, control_proc);
+            register_class(WALLPAPER_CLASS, wallpaper_proc);
+            let window = CreateWindowExW(
+                WS_EX_TOOLWINDOW,
+                CONTROL_CLASS,
+                w!("Glade"),
+                WS_POPUP,
+                0,
+                0,
+                0,
+                0,
+                null_mut(),
+                null_mut(),
+                GetModuleHandleW(null()),
+                null(),
+            );
+            if window.is_null() {
+                return None;
+            }
+            add_tray_icon(window);
+            Some(Self { window })
+        }
+    }
+}
+
+impl Drop for Control {
+    fn drop(&mut self) {
+        unsafe {
+            let data = tray_data(self.window);
+            Shell_NotifyIconW(NIM_DELETE, &data);
+            DestroyWindow(self.window);
+        }
+    }
+}
+
+unsafe fn register_class(
+    name: PCWSTR,
+    proc: unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT,
+) {
+    unsafe {
+        let mut class: WNDCLASSW = zeroed();
+        class.lpfnWndProc = Some(proc);
+        class.hInstance = GetModuleHandleW(null());
+        class.hCursor = LoadCursorW(null_mut(), IDC_ARROW);
+        class.lpszClassName = name;
+        RegisterClassW(&class);
+    }
+}
+
+unsafe fn tray_data(window: HWND) -> NOTIFYICONDATAW {
+    unsafe {
+        let mut data: NOTIFYICONDATAW = zeroed();
+        data.cbSize = size_of::<NOTIFYICONDATAW>() as u32;
+        data.hWnd = window;
+        data.uID = TRAY_ID;
+        data
+    }
+}
+
+unsafe fn add_tray_icon(window: HWND) {
+    unsafe {
+        let Some(pixels) = ICON.get() else { return };
+        let mask = [0u8; 32 * 32 / 8];
+        let icon = CreateIcon(
+            GetModuleHandleW(null()),
+            32,
+            32,
+            1,
+            32,
+            mask.as_ptr(),
+            pixels.as_ptr().cast(),
+        );
+        let mut data = tray_data(window);
+        data.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
+        data.uCallbackMessage = TRAY_MESSAGE;
+        data.hIcon = icon;
+        for (to, from) in data.szTip.iter_mut().zip("Glade".encode_utf16()) {
+            *to = from;
+        }
+        Shell_NotifyIconW(NIM_ADD, &data);
+        // Windows keeps its own copy of the picture.
+        DestroyIcon(icon);
+    }
+}
+
+unsafe fn show_menu(window: HWND) {
+    unsafe {
+        let menu = CreatePopupMenu();
+        let pause = if paused() {
+            w!("Continue")
+        } else {
+            w!("Pause")
+        };
+        let chosen = TIME_CHOICE.load(Ordering::Relaxed);
+        for (i, (_, name)) in TIMES.iter().enumerate() {
+            let mark = if i == chosen { MF_CHECKED } else { 0 };
+            AppendMenuW(menu, MF_STRING | mark, MENU_TIMES + i, *name);
+        }
+        AppendMenuW(menu, MF_SEPARATOR, 0, null());
+        AppendMenuW(menu, MF_STRING, MENU_PAUSE, pause);
+        AppendMenuW(menu, MF_STRING, MENU_QUIT, w!("Close Glade"));
+        let mut at = POINT { x: 0, y: 0 };
+        GetCursorPos(&mut at);
+        // Without this the menu would stay open when clicking elsewhere.
+        SetForegroundWindow(window);
+        let flags = TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON;
+        match TrackPopupMenu(menu, flags, at.x, at.y, 0, window, null()) as usize {
+            MENU_PAUSE => {
+                PAUSED.fetch_xor(true, Ordering::Relaxed);
+            }
+            MENU_QUIT => PostQuitMessage(0),
+            id if (MENU_TIMES..MENU_TIMES + TIMES.len()).contains(&id) => {
+                TIME_CHOICE.store(id - MENU_TIMES, Ordering::Relaxed);
+            }
+            _ => {}
+        }
+        DestroyMenu(menu);
+    }
+}
+
+unsafe extern "system" fn control_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    unsafe {
+        match msg {
+            TRAY_MESSAGE if matches!(lp as u32, WM_RBUTTONUP | WM_LBUTTONUP) => show_menu(hwnd),
+            WM_CLOSE => PostQuitMessage(0),
+            // The taskbar restarted and forgot every tray icon.
+            _ if msg == TASKBAR_CREATED.load(Ordering::Relaxed) && msg != 0 => add_tray_icon(hwnd),
+            _ => return DefWindowProcW(hwnd, msg, wp, lp),
+        }
+        0
+    }
+}
+
+unsafe extern "system" fn wallpaper_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    match msg {
+        WM_ERASEBKGND => 1,
+        WM_NCHITTEST => HTTRANSPARENT as LRESULT,
+        _ => unsafe { DefWindowProcW(hwnd, msg, wp, lp) },
+    }
+}
+
+/// The window behind the desktop icons.
+pub struct Wallpaper {
+    window: HWND,
+    screen: Screen,
+}
+
+impl Wallpaper {
+    pub fn new(screen: Screen) -> Option<Self> {
+        unsafe {
+            let parent = layer_behind_icons()?;
+            let mut origin = POINT {
+                x: screen.x,
+                y: screen.y,
+            };
+            ScreenToClient(parent, &mut origin);
+            let window = CreateWindowExW(
+                WS_EX_NOACTIVATE | WS_EX_NOPARENTNOTIFY,
+                WALLPAPER_CLASS,
+                w!("Glade wallpaper"),
+                WS_CHILD | WS_VISIBLE,
+                origin.x,
+                origin.y,
+                screen.w,
+                screen.h,
+                parent,
+                null_mut(),
+                GetModuleHandleW(null()),
+                null(),
+            );
+            if window.is_null() {
+                return None;
+            }
+            // When the icons share our parent, stay below them.
+            let icons = FindWindowExW(parent, null_mut(), w!("SHELLDLL_DefView"), null());
+            if !icons.is_null() {
+                let keep = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+                SetWindowPos(window, icons, 0, 0, 0, 0, keep);
+            }
+            Some(Self { window, screen })
+        }
+    }
+
+    /// False after the desktop itself restarted or the screen changed.
+    pub fn still_fits(&self) -> bool {
+        unsafe { IsWindow(self.window) != 0 && main_screen() == Some(self.screen) }
+    }
+
+    /// Shows a picture of `w` by `h` colours, each one `scale` screen pixels big.
+    pub fn show(&self, colours: &[u32], w: i32, h: i32, scale: i32) {
+        assert_eq!(colours.len(), (w * h) as usize);
+        unsafe {
+            let dc = GetDC(self.window);
+            if dc.is_null() {
+                return;
+            }
+            let mut info: BITMAPINFO = zeroed();
+            info.bmiHeader.biSize = size_of::<BITMAPINFOHEADER>() as u32;
+            info.bmiHeader.biWidth = w;
+            info.bmiHeader.biHeight = -h;
+            info.bmiHeader.biPlanes = 1;
+            info.bmiHeader.biBitCount = 32;
+            SetStretchBltMode(dc, COLORONCOLOR);
+            StretchDIBits(
+                dc,
+                0,
+                0,
+                w * scale,
+                h * scale,
+                0,
+                0,
+                w,
+                h,
+                colours.as_ptr().cast(),
+                &info,
+                DIB_RGB_COLORS,
+                SRCCOPY,
+            );
+            ReleaseDC(self.window, dc);
+            ValidateRect(self.window, null());
+        }
+    }
+
+    /// Where the mouse is on this screen, if it is over the bare desktop.
+    pub fn mouse(&self) -> Option<(i32, i32)> {
+        unsafe {
+            let mut at = POINT { x: 0, y: 0 };
+            if GetCursorPos(&mut at) == 0 {
+                return None;
+            }
+            let under = GetAncestor(WindowFromPoint(at), GA_ROOT);
+            let (x, y) = (at.x - self.screen.x, at.y - self.screen.y);
+            let inside = x >= 0 && y >= 0 && x < self.screen.w && y < self.screen.h;
+            (inside && is_desktop(under)).then_some((x, y))
+        }
+    }
+
+    /// True when a window or a full-screen program hides the whole desktop.
+    pub fn is_hidden(&self) -> bool {
+        let mut search = Search {
+            screen: self.screen,
+            found: false,
+        };
+        unsafe {
+            EnumWindows(Some(check_cover), &mut search as *mut Search as LPARAM);
+        }
+        search.found
+    }
+}
+
+impl Drop for Wallpaper {
+    fn drop(&mut self) {
+        unsafe {
+            DestroyWindow(self.window);
+            // Ask Windows to paint the user's own picture again. This passes
+            // back the picture already in use, and saves nothing.
+            let mut path = [0u16; 1024];
+            let len = path.len() as u32;
+            if SystemParametersInfoW(SPI_GETDESKWALLPAPER, len, path.as_mut_ptr().cast(), 0) != 0 {
+                SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, path.as_mut_ptr().cast(), 0);
+            }
+        }
+    }
+}
+
+struct Search {
+    screen: Screen,
+    found: bool,
+}
+
+unsafe extern "system" fn check_cover(hwnd: HWND, lp: LPARAM) -> BOOL {
+    unsafe {
+        let search = &mut *(lp as *mut Search);
+        if IsWindowVisible(hwnd) == 0 || IsIconic(hwnd) != 0 || is_desktop(hwnd) {
+            return 1;
+        }
+        // Overlays that let clicks through are usually see-through too.
+        let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
+        if style & (WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE) != 0 {
+            return 1;
+        }
+        let mut cloaked = 0u32;
+        let out = (&mut cloaked as *mut u32).cast();
+        DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED as _, out, 4);
+        let mut r: RECT = zeroed();
+        if cloaked != 0 || GetWindowRect(hwnd, &mut r) == 0 {
+            return 1;
+        }
+        let s = search.screen;
+        let covers = r.left <= s.x
+            && r.top <= s.y
+            && r.right >= s.x + s.w
+            && r.bottom >= s.y + s.h - s.covered;
+        if covers {
+            search.found = true;
+            return 0;
+        }
+        1
+    }
+}
+
+unsafe fn is_desktop(hwnd: HWND) -> bool {
+    let mut name = [0u16; 32];
+    let len = unsafe { GetClassNameW(hwnd, name.as_mut_ptr(), name.len() as i32) };
+    let name = String::from_utf16_lossy(&name[..len.max(0) as usize]);
+    name == "Progman" || name == "WorkerW"
+}
+
+/// Finds the layer that Windows paints the desktop picture on.
+unsafe fn layer_behind_icons() -> Option<HWND> {
+    unsafe {
+        let progman = FindWindowW(w!("Progman"), null());
+        if progman.is_null() {
+            return None;
+        }
+        // This message makes the desktop split the picture from the icons.
+        let mut result = 0;
+        SendMessageTimeoutW(progman, 0x052C, 0xD, 1, SMTO_NORMAL, 1000, &mut result);
+
+        let mut layer: HWND = null_mut();
+        EnumWindows(Some(find_layer), &mut layer as *mut HWND as LPARAM);
+        if layer.is_null() {
+            // Newer Windows 11 keeps the layer inside the main desktop window.
+            layer = FindWindowExW(progman, null_mut(), w!("WorkerW"), null());
+        }
+        Some(if layer.is_null() { progman } else { layer })
+    }
+}
+
+/// The picture layer is the window right behind the one holding the icons.
+unsafe extern "system" fn find_layer(hwnd: HWND, lp: LPARAM) -> BOOL {
+    unsafe {
+        let icons = FindWindowExW(hwnd, null_mut(), w!("SHELLDLL_DefView"), null());
+        if icons.is_null() {
+            return 1;
+        }
+        *(lp as *mut HWND) = FindWindowExW(null_mut(), hwnd, w!("WorkerW"), null());
+        0
+    }
+}
+
+/// Handles waiting messages, then sleeps until `ms` passed or a new one came.
+/// Returns false when it is time to close.
+pub fn wait(ms: u32) -> bool {
+    unsafe {
+        let mut msg: MSG = zeroed();
+        while PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE) != 0 {
+            if msg.message == WM_QUIT {
+                return false;
+            }
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+        MsgWaitForMultipleObjects(0, null(), 0, ms, QS_ALLINPUT);
+        true
+    }
+}

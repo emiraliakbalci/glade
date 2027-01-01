@@ -1,0 +1,238 @@
+//! Colours and the small drawing helpers everything in the world is made with.
+//!
+//! The world is drawn in palette indexes, not colours, so light and seasons can
+//! later change the whole picture by swapping the palette.
+
+/// Marks a pixel that shows whatever is behind it.
+pub const CLEAR: u8 = 255;
+
+/// A list of colours from dark to light.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Ramp {
+    Sky,
+    Halo,
+    Sun,
+    Cloud,
+    Far,
+    Mid,
+    Near,
+    Meadow,
+    Front,
+    BackPine,
+    BackTrunk,
+    Leaf,
+    BigLeaf,
+    Autumn,
+    Pine,
+    Trunk,
+    BigTrunk,
+    Bank,
+    Water,
+    Glint,
+    Petal,
+    Shade,
+    Red,
+    Gold,
+    Snow,
+    Ice,
+    Star,
+    Moon,
+    Firefly,
+}
+
+const RAMPS: [&[u32]; 29] = [
+    &[0x4f9fd0, 0x6db8dc, 0x90cde4, 0xb4dfe6, 0xd8eee0, 0xf2f3d6],
+    &[0xcfe8dc, 0xf7ecb0],
+    &[0xffd75e],
+    &[0xb9d3e2, 0xdcebf0, 0xf6fafa, 0xffffff],
+    &[0x5d93a3, 0x74a9b0, 0x8fbfbd],
+    &[0x3f7f7c, 0x52958a, 0x6aab98],
+    &[0x4d8a45, 0x62a04c, 0x7cb956],
+    &[0x6b9e41, 0x7fb04a, 0x93c253, 0xa9d160, 0xbfde72],
+    &[0x1f5232, 0x2b6a38, 0x3a8340, 0x5ba548, 0x86c658],
+    &[0x235a5c, 0x2f706b, 0x43897b],
+    &[0x35504f, 0x466460],
+    &[0x245238, 0x34703f, 0x4d9148, 0x74b353],
+    &[0x1f4a33, 0x2d6a3b, 0x459146, 0x6db551, 0x98d060],
+    &[0x94401f, 0xc4662a, 0xe58f39, 0xf6b953, 0xfddc83],
+    &[0x173f40, 0x22594f, 0x33775f, 0x4f9a70],
+    &[0x4f3226, 0x714a31, 0x936541],
+    &[0x43291f, 0x633f2b, 0x85583a, 0xa5764b],
+    &[0x8a6b3f, 0xa5834c],
+    &[0x2b6ea0, 0x3786b4, 0x4aa2c6, 0x74c3d6],
+    &[0x9fdde2, 0xe9fbf4],
+    &[0xef6f5e, 0xffd75e, 0xffffff, 0xc98be0],
+    &[0x6b9e41],
+    &[0x6e1f28, 0x9c2f2e, 0xc8483a, 0xe26d4b, 0xf09a6a],
+    &[0x8f6a1c, 0xbd9128, 0xe0b63a, 0xf3d35c, 0xfbe88f],
+    &[0x9db6d3, 0xc3d6e8, 0xe4eef7, 0xffffff],
+    &[0x86b2cf, 0xaccfe1, 0xd3e9f1],
+    &[0x7fa3cf, 0xbdd3ea, 0xffffff],
+    &[0xcfccb4, 0xf4f1d8],
+    &[0x9c9a3c, 0xfff3a0],
+];
+
+/// Index of the first colour of each ramp.
+const START: [u8; RAMPS.len()] = {
+    let mut start = [0; RAMPS.len()];
+    let mut i = 1;
+    while i < RAMPS.len() {
+        start[i] = start[i - 1] + RAMPS[i - 1].len() as u8;
+        i += 1;
+    }
+    start
+};
+
+impl Ramp {
+    /// Picks a colour: 0.0 is the darkest, 1.0 the lightest.
+    pub fn at(self, light: f32) -> u8 {
+        let len = RAMPS[self as usize].len();
+        let step = (light * len as f32).floor().clamp(0.0, len as f32 - 1.0);
+        START[self as usize] + step as u8
+    }
+
+    /// The place of this ramp's colours in the palette.
+    pub fn range(self) -> std::ops::Range<usize> {
+        let start = START[self as usize] as usize;
+        start..start + RAMPS[self as usize].len()
+    }
+
+    pub fn has(self, colour: u8) -> bool {
+        self.range().contains(&(colour as usize))
+    }
+}
+
+/// Every colour in index order, as 0x00RRGGBB.
+pub fn palette() -> Vec<u32> {
+    RAMPS.concat()
+}
+
+/// For each colour, the next lighter one in its own ramp.
+pub fn lighter() -> Vec<u8> {
+    let mut out = Vec::new();
+    for ramp in RAMPS {
+        for i in 0..ramp.len() {
+            let next = if i + 1 < ramp.len() { 1 } else { 0 };
+            out.push(out.len() as u8 + next);
+        }
+    }
+    out
+}
+
+/// A steady random number from 0.0 to 1.0 for a spot.
+pub fn hash(x: i32, y: i32) -> f32 {
+    let mut h = (x as u32).wrapping_mul(0x9E37_79B1) ^ (y as u32).wrapping_mul(0x85EB_CA77);
+    h = (h ^ (h >> 15)).wrapping_mul(0x2C1B_3C6D);
+    h = (h ^ (h >> 12)).wrapping_mul(0x297A_2D39);
+    ((h ^ (h >> 15)) & 0xFF_FFFF) as f32 / 0x100_0000 as f32
+}
+
+/// Smooth random hills and valleys from 0.0 to 1.0.
+pub fn noise(x: f32, y: f32) -> f32 {
+    let (ix, iy) = (x.floor() as i32, y.floor() as i32);
+    let ease = |t: f32| t * t * (3.0 - 2.0 * t);
+    let (u, v) = (ease(x - x.floor()), ease(y - y.floor()));
+    let mix = |a: f32, b: f32, t: f32| a + (b - a) * t;
+    mix(
+        mix(hash(ix, iy), hash(ix + 1, iy), u),
+        mix(hash(ix, iy + 1), hash(ix + 1, iy + 1), u),
+        v,
+    )
+}
+
+/// Ordered dither value from -0.5 to 0.5.
+pub fn dither(x: i32, y: i32) -> f32 {
+    const BAYER: [u8; 16] = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
+    (BAYER[((y & 3) * 4 + (x & 3)) as usize] as f32 + 0.5) / 16.0 - 0.5
+}
+
+#[derive(Clone)]
+pub struct Canvas {
+    pub w: i32,
+    pub h: i32,
+    pub px: Vec<u8>,
+}
+
+impl Canvas {
+    pub fn new(w: i32, h: i32) -> Self {
+        Self {
+            w,
+            h,
+            px: vec![CLEAR; (w * h) as usize],
+        }
+    }
+
+    pub fn set(&mut self, x: i32, y: i32, c: u8) {
+        if x >= 0 && y >= 0 && x < self.w && y < self.h {
+            self.px[(y * self.w + x) as usize] = c;
+        }
+    }
+
+    /// Draws another canvas on top with its top left corner at `x`, `y`.
+    pub fn stamp(&mut self, src: &Canvas, x: i32, y: i32) {
+        for sy in 0..src.h {
+            self.stamp_row(src, sy, x, y + sy, |_, c| c);
+        }
+    }
+
+    /// Draws one row of another canvas, with a chance to change each colour.
+    pub fn stamp_row(
+        &mut self,
+        src: &Canvas,
+        sy: i32,
+        x: i32,
+        y: i32,
+        recolour: impl Fn(i32, u8) -> u8,
+    ) {
+        if y < 0 || y >= self.h {
+            return;
+        }
+        let from = (-x).max(0);
+        let to = (self.w - x).min(src.w);
+        for sx in from..to {
+            let c = src.px[(sy * src.w + sx) as usize];
+            if c != CLEAR {
+                self.px[(y * self.w + x + sx) as usize] = recolour(x + sx, c);
+            }
+        }
+    }
+
+    /// Calls `f(x, y, u, v)` for each pixel in an ellipse, with `u` and `v` from -1 to 1.
+    pub fn ellipse(
+        &mut self,
+        (cx, cy): (f32, f32),
+        (rx, ry): (f32, f32),
+        f: impl Fn(i32, i32, f32, f32) -> u8,
+    ) {
+        for y in (cy - ry).floor() as i32..=(cy + ry).ceil() as i32 {
+            for x in (cx - rx).floor() as i32..=(cx + rx).ceil() as i32 {
+                let u = (x as f32 + 0.5 - cx) / rx;
+                let v = (y as f32 + 0.5 - cy) / ry;
+                if u * u + v * v < 1.0 {
+                    self.set(x, y, f(x, y, u, v));
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ramps_stay_inside_their_own_colours() {
+        let all = palette();
+        assert!(all.len() < CLEAR as usize);
+        assert_eq!(all[Ramp::Leaf.at(-5.0) as usize], 0x245238);
+        assert_eq!(all[Ramp::Leaf.at(5.0) as usize], 0x74b353);
+        assert_eq!(all[Ramp::Shade.at(0.5) as usize], 0x6b9e41);
+    }
+
+    #[test]
+    fn lighter_stops_at_the_lightest() {
+        let next = lighter();
+        assert_eq!(next[Ramp::Leaf.at(0.0) as usize], Ramp::Leaf.at(0.3));
+        assert_eq!(next[Ramp::Leaf.at(1.0) as usize], Ramp::Leaf.at(1.0));
+    }
+}
