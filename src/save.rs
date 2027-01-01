@@ -26,6 +26,29 @@ pub fn write(text: &str) -> io::Result<()> {
     fs::rename(fresh, folder.join("forest.txt"))
 }
 
+/// The forest from before the last new one.
+pub fn read_before() -> Option<String> {
+    fs::read_to_string(folder()?.join("forest.before")).ok()
+}
+
+pub fn write_before(text: &str) -> bool {
+    folder().is_some_and(|f| {
+        fs::create_dir_all(&f).is_ok() && fs::write(f.join("forest.before"), text).is_ok()
+    })
+}
+
+pub fn read_settings() -> String {
+    let text = folder().and_then(|f| fs::read_to_string(f.join("settings.txt")).ok());
+    text.unwrap_or_default()
+}
+
+pub fn write_settings(text: &str) {
+    if let Some(folder) = folder() {
+        let file = folder.join("settings.txt");
+        let _ = fs::create_dir_all(&folder).and_then(|()| fs::write(file, text));
+    }
+}
+
 /// Puts a file that could not be understood aside instead of losing it.
 pub fn set_aside() {
     if let Some(folder) = folder() {

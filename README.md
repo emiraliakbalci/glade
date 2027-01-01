@@ -24,7 +24,9 @@ Icons in the way? Double-click an empty part of the desktop to hide them, and ag
 
 The forest has its own weather: showers, snow, thunderstorms far behind the hills, morning mist, windy days, and a rainbow when the sun comes back. Animals wait under the trees until the rain is over. After many dry days the grass turns yellow and the pond shrinks, and after a lot of rain it spills over. It always recovers, and you can help: water it, plant trees, or dig ponds that take up extra water.
 
-**Early version.** More settings are planned. See [the plan](docs/PLAN.md).
+Pick Settings in the tree icon menu and a signpost appears in the forest. There you choose how many animals come, how often the weather changes, how much power Glade uses, the season or the southern half of the world, and how the mouse works. You can also begin with a new forest there, and bring the old one back.
+
+**Early version.** See [the plan](docs/PLAN.md).
 
 ## Try it
 
@@ -34,7 +36,7 @@ You need Windows and [Rust](https://rustup.rs).
 cargo run --release
 ```
 
-Glade puts a small pine tree next to the clock. Click it to choose a time of day or the weather, pause, start Glade with Windows, or close. Closing brings your own desktop picture back.
+Glade puts a small pine tree next to the clock. Click it to choose a time of day or the weather, open the settings, pause, start Glade with Windows, or close. Closing brings your own desktop picture back.
 
 | Command | What it does |
 | --- | --- |

@@ -5,6 +5,7 @@ mod animals;
 mod art;
 #[cfg(windows)]
 mod autostart;
+mod board;
 mod bugs;
 mod clock;
 #[cfg(windows)]
@@ -15,13 +16,17 @@ mod light;
 mod night;
 #[cfg(windows)]
 mod save;
+mod settings;
 mod sprites;
+mod text;
 mod trees;
 mod weather;
 mod wheel;
 mod world;
 
 use clock::Day;
+#[cfg(windows)]
+use settings::Settings;
 use world::World;
 
 /// The world is about this many pixels tall on every screen.
@@ -65,6 +70,7 @@ fn snapshot(path: &str, options: &[&str]) -> i32 {
     let (mut seconds, mut hour, mut date, mut mouse) = (5.0, 12.5, (2027, 6, 21), None);
     let (mut seed, mut age, mut wheel) = (1, 0.0, None);
     let mut uses = Vec::new();
+    let mut board = false;
     let (mut weather, mut water, mut haze) = (1, 0.0, 0.0);
     for option in options {
         let (name, value) = option.split_once('=').unwrap_or((option, ""));
@@ -79,6 +85,7 @@ fn snapshot(path: &str, options: &[&str]) -> i32 {
             ("weather", Some([v])) if (0.0..6.0).contains(v) => weather = *v as usize,
             ("water", Some([v])) => water = *v,
             ("rainbow", Some([v])) => haze = *v,
+            ("board", Some([v])) => board = *v > 0.0,
             ("wheel", Some([x, y])) => wheel = Some((*x, *y)),
             ("use", Some([t, x, y])) if (0.0..5.0).contains(t) => {
                 uses.push((wheel::TOOLS[*t as usize], *x, *y));
@@ -111,6 +118,9 @@ fn snapshot(path: &str, options: &[&str]) -> i32 {
     }
     world.set_weather(weather::CHOICES[weather]);
     world.set_water(water, haze);
+    if board {
+        world.open_board(true);
+    }
     if let Some((x, y)) = wheel {
         world.hold(x, y);
     }
@@ -203,6 +213,42 @@ fn keep(world: &World) {
     let _ = save::write(&world.save());
 }
 
+/// Makes room on the desktop while the board is open.
+#[cfg(windows)]
+#[derive(Default)]
+struct BoardGuest {
+    here: bool,
+    icons_gone: bool,
+    windows_gone: bool,
+}
+
+#[cfg(windows)]
+impl BoardGuest {
+    fn arrive(&mut self, icons: &Icons, free: bool) {
+        self.here = true;
+        if !free {
+            desktop::put_windows_away(true);
+            self.windows_gone = true;
+        }
+        if desktop::icons_shown() == Some(true) {
+            icons.switch();
+            self.icons_gone = true;
+        }
+    }
+
+    fn leave(&mut self, icons: &Icons) {
+        if !std::mem::take(&mut self.here) {
+            return;
+        }
+        if std::mem::take(&mut self.icons_gone) && desktop::icons_shown() == Some(false) {
+            icons.switch();
+        }
+        if std::mem::take(&mut self.windows_gone) {
+            desktop::put_windows_away(false);
+        }
+    }
+}
+
 /// Hides and shows the desktop icons, and brings them back at the end.
 #[cfg(windows)]
 struct Icons {
@@ -258,6 +304,11 @@ fn run(always: bool) -> i32 {
     };
     let mut colours = Vec::new();
     let mut icons = Icons { started: false };
+    let mut settings = Settings::load(&save::read_settings());
+    desktop::set_menu_choices(
+        settings.get(settings::TIME),
+        settings.get(settings::WEATHER),
+    );
 
     // The outer loop starts again when the screen or the desktop changes.
     loop {
@@ -271,8 +322,9 @@ fn run(always: bool) -> i32 {
         icons.start();
         let (scale, w, h) = fit(screen.w, screen.h);
         let ((y, m, d), clock) = desktop::now();
-        let day = Day::from_date(y, m, d);
+        let day = settings.day((y, m, d));
         let mut world = World::new(w, h, (screen.covered + scale - 1) / scale, day);
+        world.settings = settings;
         world.hour = wanted_hour(&day, clock);
         world.wake(d * 100_000 + (clock * 3600.0) as i32);
         match save::read() {
@@ -281,10 +333,13 @@ fn run(always: bool) -> i32 {
             _ => save::set_aside(),
         }
         let mut last_mouse = None;
-        let mut button = desktop::Button::default();
+        let mut button = desktop::Button::new(400);
         let mut double = desktop::DoubleClick::default();
         let mut saved = (world.changes, Instant::now());
-        let mut shown_day = day.of_year;
+        let mut shown_day = day;
+        let mut battery = desktop::on_battery();
+        let mut resting_mouse = None;
+        let mut board = BoardGuest::default();
         let mut hidden = false;
         let mut first = true;
         let mut last_look = Instant::now();
@@ -297,6 +352,7 @@ fn run(always: bool) -> i32 {
                 last_look = now;
                 if !wallpaper.still_fits() {
                     keep(&world);
+                    board.leave(&icons);
                     break;
                 }
                 // Soon after every change, and once a minute for the rest.
@@ -306,8 +362,40 @@ fn run(always: bool) -> i32 {
                     saved = (world.changes, now);
                 }
                 hidden = !always && wallpaper.is_hidden();
+                battery = desktop::on_battery();
             }
-            let resting = hidden || desktop::paused();
+            if desktop::settings_asked() {
+                world.open_board(save::read_before().is_some());
+                let (x, y, bw, bh) =
+                    board::Board::area(w, h - (screen.covered + scale - 1) / scale);
+                let area = (x * scale, y * scale, bw * scale, bh * scale);
+                board.arrive(&icons, wallpaper.is_free(area));
+                // Windows need a moment to go away.
+                hidden = false;
+                last_look = now;
+            }
+            if !world.board.is_open() {
+                board.leave(&icons);
+            }
+            let (time, sky) = desktop::menu_choices();
+            world.settings.set(settings::TIME, time);
+            world.settings.set(settings::WEATHER, sky);
+            if world.settings != settings {
+                settings = world.settings;
+                save::write_settings(&settings.save());
+            }
+            button.hold = [280, 400, 800][settings.get(settings::HOLD)];
+            let still = battery && settings.get(settings::BATTERY) == 2 && !always;
+            if still {
+                let mouse = wallpaper.mouse();
+                if mouse.is_some() && mouse != resting_mouse {
+                    lively_until = now + Duration::from_secs(4);
+                }
+                resting_mouse = mouse;
+            }
+            let paused =
+                (desktop::paused() || still && now >= lively_until) && !world.board.is_open();
+            let resting = hidden || paused;
             if resting {
                 // Clicks on other windows are none of our business.
                 button.look(None);
@@ -320,7 +408,8 @@ fn run(always: bool) -> i32 {
                         if world.is_busy() {
                             double.forget();
                         }
-                        if !world.is_busy() && double.is_second(x, y) {
+                        let double_click = settings.get(settings::DOUBLE_CLICK) == 1;
+                        if double_click && !world.is_busy() && double.is_second(x, y) {
                             icons.switch();
                         } else {
                             world.click(small(x, y).0, small(x, y).1);
@@ -332,19 +421,32 @@ fn run(always: bool) -> i32 {
                     }
                     None => {}
                 }
+                match world.action.take() {
+                    // Without a copy of the old forest there is no new one.
+                    Some(board::Action::NewForest) if save::write_before(&world.save()) => {
+                        world.start_over(unix_time() as i32, None);
+                    }
+                    Some(board::Action::OldForest) => {
+                        if let Some(old) = save::read_before()
+                            && save::write_before(&world.save())
+                        {
+                            world.start_over(unix_time() as i32, Some(&old));
+                        }
+                    }
+                    _ => {}
+                }
                 world.choice = weather::CHOICES[desktop::weather_choice()];
                 world.grow(unix_time());
-                if mouse.is_some() {
+                if mouse.is_some() && !still {
                     lively_until = now + Duration::from_secs(2);
                 }
                 let mouse = mouse.map(|(x, y)| (x as f32 / scale as f32, y as f32 / scale as f32));
                 // Two short steps keep the grass smooth at the slower pace.
                 let passed = (now - last_frame).as_secs_f32().min(0.1);
                 let ((y, m, d), clock) = desktop::now();
-                let day = Day::from_date(y, m, d);
-                let new_day = day.of_year != shown_day;
-                if new_day {
-                    shown_day = day.of_year;
+                let day = world.settings.day((y, m, d));
+                if day != shown_day {
+                    shown_day = day;
                     world.set_day(day);
                 }
                 // Choosing another time lets the sky roll there in a moment.
@@ -370,14 +472,22 @@ fn run(always: bool) -> i32 {
             }
             last_frame = now;
 
+            let saving = battery && settings.get(settings::BATTERY) == 1;
+            let drawing = if saving {
+                0
+            } else {
+                settings.get(settings::DRAWING)
+            };
+            let (quick, calm) = [(66, 100), (33, 66), (16, 33)][drawing];
             let pace = match (resting, now < lively_until) {
                 (true, _) => 250,
-                (false, true) => 33,
-                (false, false) => 66,
+                (false, true) => quick,
+                (false, false) => calm,
             };
             let spent = now.elapsed().as_millis() as u32;
             if !desktop::wait(pace - spent.min(pace - 1)) {
                 keep(&world);
+                board.leave(&icons);
                 return 0;
             }
         }

@@ -227,6 +227,8 @@ pub struct Life {
     prey: Vec<(f32, f32)>,
     /// How many animals the forest would like to have now.
     wanted: usize,
+    /// Few animals (below 1.0) or many.
+    pub crowd: f32,
     until_change: f32,
     until_visit: f32,
     tracks: Vec<Track>,
@@ -254,6 +256,7 @@ impl Life {
             treats: Vec::new(),
             prey: Vec::new(),
             wanted: 0,
+            crowd: 1.0,
             until_change: f32::INFINITY,
             until_visit: f32::INFINITY,
             tracks: Vec::new(),
@@ -441,12 +444,14 @@ impl Life {
         if self.until_change <= 0.0 {
             self.until_change = self.dice.roll(50.0, 110.0);
             let most = if mood.snow > 0.3 { 3.99 } else { 5.99 };
-            self.wanted = (self.dice.roll(0.6, most) * (1.0 - mood.hard * 0.7)) as usize;
+            self.wanted =
+                (self.dice.roll(0.6, most) * (1.0 - mood.hard * 0.7) * self.crowd) as usize;
         }
         // The smell of food brings guests sooner.
         if !self.treats.is_empty() && !night {
             self.until_visit = self.until_visit.min(5.0);
-            self.wanted = self.wanted.max(if mood.snow > 0.3 { 3 } else { 4 });
+            let guests = if mood.snow > 0.3 { 3.0 } else { 4.0 } * self.crowd;
+            self.wanted = self.wanted.max(guests as usize);
         }
         self.until_visit -= dt;
         if self.until_visit <= 0.0 {
@@ -504,6 +509,7 @@ impl Life {
             }
         }
         let room = self.wanted - self.animals.len();
+        let (rabbits, deer) = if self.crowd > 1.2 { (5, 3) } else { (3, 2) };
         let pick = self.dice.roll(0.0, 1.0);
         if pick < 0.35 && self.count(Kind::Bird) == 0 && mood.dark < 0.1 {
             let many = (self.dice.roll(1.0, 3.99) as usize).min(room);
@@ -522,9 +528,9 @@ impl Life {
                 start_flight(&mut a, to, 62.0);
                 self.animals.push(a);
             }
-        } else if pick < 0.65 && self.count(Kind::Deer) < 2 {
+        } else if pick < 0.65 && self.count(Kind::Deer) < deer {
             self.walk_in(Kind::Deer, place);
-        } else if self.count(Kind::Rabbit) < 3 {
+        } else if self.count(Kind::Rabbit) < rabbits {
             self.walk_in(Kind::Rabbit, place);
         }
     }
@@ -1797,6 +1803,25 @@ mod tests {
         let (well, ill) = (count(0.0), count(1.0));
         assert!(ill * 3 < well * 2, "{ill} against {well}");
         assert!(ill > 0);
+    }
+
+    #[test]
+    fn few_and_many_animals_feel_different() {
+        let place = place();
+        let count = |crowd: f32| {
+            let mut life = Life::new(5, &place, DAY);
+            life.crowd = crowd;
+            let mut sum = 0;
+            for i in 0..20 * 60 * 20 {
+                life.update(0.05, &place, DAY, &Hand::default(), &[]);
+                assert!(life.animals.len() <= 11);
+                sum += if i > 6000 { life.animals.len() } else { 0 };
+            }
+            sum
+        };
+        let (few, normal, many) = (count(0.5), count(1.0), count(1.8));
+        assert!(few > 0 && few * 4 < normal * 3, "{few} {normal}");
+        assert!(normal * 5 < many * 4, "{normal} {many}");
     }
 
     #[test]

@@ -127,9 +127,26 @@ Decided while building:
 
 Not checked: drought and flood over real days (only with time sped up), Windows 11, several screens.
 
-### Round 6: settings
+### Round 6: settings (built 2027-01-01)
 
 Start with Windows was asked for earlier and is built (2027-01-01): a choice in the tree icon menu, off until you pick it.
+
+Answers (2027-01-01):
+
+- **Place:** a wooden board in the forest, opened with Settings in the tree icon menu. You see the forest change behind it.
+- **Settings:** how lively it is (animals, weather changes), saving power (smooth, normal, saving, and resting on battery), seasons (calendar, southern half of the world, or a favourite season), mouse and icons (double-click, how long to hold for the wheel, animals ignore the mouse).
+- **Remember:** everything, also the time of day and the weather from the menu.
+- **Start over:** New forest asks once to be sure. The old forest is kept and one click brings it back.
+- **Board look:** C, the signpost (`docs/sketches/settings.png`).
+
+Decided while building:
+
+- While the signpost is open, other windows and the icons make room. They come back when it closes. A click beside it closes it.
+- On battery Glade saves power from the start. "Rest" means the picture stands still until the mouse moves over the desktop.
+- "Often" brings about three times as many showers as "Normal", but each one waters the ground less, so the forest stays as well as before.
+- Bringing the old forest back swaps the two, so nothing is ever lost.
+
+Not checked: clicking the signpost with a real mouse, a laptop on battery, Windows 11, several screens.
 
 ### Round 7: optimization and first GitHub release
 

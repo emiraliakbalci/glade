@@ -213,6 +213,11 @@ impl Garden {
         }
     }
 
+    /// The same clearing without anything the player made.
+    pub fn clear(&mut self, seed: i32) {
+        *self = Self::new(self.field, seed);
+    }
+
     pub fn reseed(&mut self, seed: i32) {
         self.dice = Dice::new(seed + 9000);
     }

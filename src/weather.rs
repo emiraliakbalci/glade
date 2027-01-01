@@ -34,8 +34,15 @@ pub struct Weather {
     pub wind: f32,
 }
 
-/// Minutes in one part of the day. Each part has one shower at most.
-const PART: f64 = 240.0;
+/// How often the weather changes: minutes in one part of the day, with one
+/// shower at most, and the chance for showers and wind.
+const PACES: [(f64, f32, f32); 3] = [(240.0, 0.4, 0.12), (240.0, 1.0, 0.3), (96.0, 1.0, 0.5)];
+
+/// How much a shower waters the ground, so that the forest stays as well with
+/// many showers as with a few.
+pub fn gain(pace: usize) -> f32 {
+    [2.0, 1.0, 0.4][pace]
+}
 
 /// Rises from `from`, falls until `to`, and takes `edge` for both.
 fn hump(t: f32, from: f32, to: f32, edge: f32) -> f32 {
@@ -50,16 +57,17 @@ struct Shower {
     storm: bool,
 }
 
-fn shower(part: i32, season: &Season) -> Option<Shower> {
+fn shower(part: i32, season: &Season, pace: usize) -> Option<Shower> {
+    let (minutes, often, _) = PACES[pace];
     // Some weeks are wetter than others.
-    let week = noise(part as f32 / 26.0, 7.5);
-    let chance = ((week - 0.5) * 2.4 + 0.5).clamp(0.06, 0.95) * 0.6;
+    let week = noise((part as f64 * minutes / 6240.0) as f32, 7.5);
+    let chance = ((week - 0.5) * 2.4 + 0.5).clamp(0.06, 0.95) * 0.6 * often;
     if hash(part, 430) >= chance {
         return None;
     }
     let storm = season.warm > 0.3 && hash(part, 431) < 0.3;
     Some(Shower {
-        start: 18.0 + hash(part, 432) * 150.0,
+        start: 18.0 + hash(part, 432) * (minutes as f32 - 82.0).min(150.0),
         length: if storm { 15.0 } else { 10.0 } + hash(part, 433) * if storm { 15.0 } else { 20.0 },
         strength: if storm {
             1.0
@@ -71,14 +79,15 @@ fn shower(part: i32, season: &Season) -> Option<Shower> {
 }
 
 /// Hours of full rain between two moments, in seconds since 1970.
-pub fn rain_between(from: f64, to: f64, season: &Season) -> f32 {
+pub fn rain_between(from: f64, to: f64, season: &Season, pace: usize) -> f32 {
+    let length = PACES[pace].0;
     // Older rain has dried long ago.
     let from = from.max(to - 20.0 * 86_400.0) / 60.0;
     let to = to / 60.0;
     let mut hours = 0.0;
-    for part in (from / PART).floor() as i32..=(to / PART).floor() as i32 {
-        if let Some(s) = shower(part, season) {
-            let start = part as f64 * PART + s.start as f64;
+    for part in (from / length).floor() as i32..=(to / length).floor() as i32 {
+        if let Some(s) = shower(part, season, pace) {
+            let start = part as f64 * length + s.start as f64;
             let wet = (start + s.length as f64).min(to) - start.max(from);
             hours += wet.max(0.0) as f32 / 60.0 * s.strength;
         }
@@ -89,11 +98,12 @@ pub fn rain_between(from: f64, to: f64, season: &Season) -> f32 {
 impl Weather {
     /// The weather the forest has by itself. `now` is in seconds since 1970,
     /// `hour` is the hour shown in the sky.
-    pub fn own(now: f64, hour: f32, day: &Day, season: &Season) -> Self {
+    pub fn own(now: f64, hour: f32, day: &Day, season: &Season, pace: usize) -> Self {
+        let (length, _, windy) = PACES[pace];
         let minutes = now / 60.0;
         let mut w = Self::default();
-        let t = minutes.rem_euclid(PART) as f32;
-        if let Some(s) = shower((minutes / PART).floor() as i32, season) {
+        let t = minutes.rem_euclid(length) as f32;
+        if let Some(s) = shower((minutes / length).floor() as i32, season, pace) {
             let end = s.start + s.length;
             w.rain = hump(t, s.start, end, 3.0) * s.strength;
             w.clouds = hump(t, s.start - 14.0, end + 10.0, 10.0) * (0.55 + s.strength * 0.45);
@@ -103,7 +113,7 @@ impl Weather {
             }
         }
         let part = (minutes / 360.0).floor() as i32;
-        if hash(part, 435) < 0.3 {
+        if hash(part, 435) < windy {
             let start = 20.0 + hash(part, 436) * 180.0;
             let end = start + 40.0 + hash(part, 437) * 50.0;
             let t = minutes.rem_euclid(360.0) as f32;
@@ -120,10 +130,16 @@ impl Weather {
         w
     }
 
-    pub fn of(choice: Choice, now: f64, hour: f32, day: &Day, season: &Season) -> Self {
+    pub fn of(
+        (choice, pace): (Choice, usize),
+        now: f64,
+        hour: f32,
+        day: &Day,
+        season: &Season,
+    ) -> Self {
         let none = Self::default();
         match choice {
-            Choice::Own => Self::own(now, hour, day, season),
+            Choice::Own => Self::own(now, hour, day, season, pace),
             Choice::Clear => none,
             Choice::Rain => Self {
                 rain: 0.7,
@@ -378,7 +394,7 @@ mod tests {
             let mut today = 0;
             for m in 0..1440 {
                 let t = YEAR + (d * 1440 + m) as f64 * 60.0;
-                let w = Weather::own(t, 12.0, &day, &summer());
+                let w = Weather::own(t, 12.0, &day, &summer(), 1);
                 now = if w.rain > 0.0 { now + 1 } else { 0 };
                 longest = longest.max(now);
                 today += i32::from(w.rain > 0.0);
@@ -396,28 +412,36 @@ mod tests {
 
     #[test]
     fn the_weather_never_jumps() {
-        let day = Day::from_date(2027, 10, 20);
-        let season = day.season();
-        let at = |t: f64| Weather::own(t, (t / 3600.0 % 24.0) as f32, &day, &season);
-        for s in 0..86_400 * 3 / 10 {
-            let t = YEAR + s as f64 * 10.0;
-            let (a, b) = (at(t), at(t + 10.0));
-            for (a, b) in [(a.rain, b.rain), (a.clouds, b.clouds), (a.wind, b.wind)] {
-                assert!((a - b).abs() < 0.08, "{a} to {b}");
+        for (pace, month) in [(0, 10), (1, 10), (2, 10), (2, 7)] {
+            let day = Day::from_date(2027, month, 20);
+            let season = day.season();
+            let at = |t: f64| Weather::own(t, (t / 3600.0 % 24.0) as f32, &day, &season, pace);
+            for s in 0..86_400 * 3 / 10 {
+                let t = YEAR + s as f64 * 10.0;
+                let (a, b) = (at(t), at(t + 10.0));
+                for (a, b) in [(a.rain, b.rain), (a.clouds, b.clouds), (a.wind, b.wind)] {
+                    assert!((a - b).abs() < 0.08, "{a} to {b}");
+                }
             }
         }
     }
 
     #[test]
+    fn the_pace_changes_how_often_it_rains() {
+        let hours = |pace| rain_between(YEAR, YEAR + 19.0 * 86_400.0, &summer(), pace);
+        assert!(hours(0) * 1.5 < hours(1) && hours(1) * 1.5 < hours(2));
+    }
+
+    #[test]
     fn rain_can_be_counted_for_the_time_away() {
         let season = summer();
-        let whole = rain_between(YEAR, YEAR + 9.0 * 86_400.0, &season);
+        let whole = rain_between(YEAR, YEAR + 9.0 * 86_400.0, &season, 1);
         let mut pieces = 0.0;
         for h in 0..9 * 24 {
             let t = YEAR + h as f64 * 3600.0;
-            pieces += rain_between(t, t + 3600.0, &season);
+            pieces += rain_between(t, t + 3600.0, &season, 1);
         }
         assert!((whole - pieces).abs() < 0.01, "{whole} and {pieces}");
-        assert!(rain_between(0.0, YEAR, &season) < 40.0);
+        assert!(rain_between(0.0, YEAR, &season, 1) < 40.0);
     }
 }

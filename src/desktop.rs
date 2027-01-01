@@ -10,6 +10,7 @@ use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
 use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
 use windows_sys::Win32::System::SystemInformation::GetLocalTime;
 use windows_sys::Win32::System::Threading::CreateMutexW;
 use windows_sys::Win32::UI::Accessibility::AccessibleObjectFromWindow;
@@ -30,6 +31,7 @@ const TRAY_ID: u32 = 1;
 const MENU_PAUSE: usize = 1;
 const MENU_QUIT: usize = 2;
 const MENU_AUTOSTART: usize = 3;
+const MENU_SETTINGS: usize = 4;
 const MENU_TIMES: usize = 10;
 const MENU_WEATHER: usize = 30;
 
@@ -43,6 +45,42 @@ const WEATHER: [PCWSTR; 6] = [
     w!("Windy"),
 ];
 static WEATHER_CHOICE: AtomicUsize = AtomicUsize::new(0);
+static SETTINGS_ASKED: AtomicBool = AtomicBool::new(false);
+
+/// True once after the player picked "Settings" in the menu.
+pub fn settings_asked() -> bool {
+    SETTINGS_ASKED.swap(false, Ordering::Relaxed)
+}
+
+/// The time of day and the weather picked in the menu, as numbers.
+pub fn menu_choices() -> (usize, usize) {
+    (TIME_CHOICE.load(Ordering::Relaxed), weather_choice())
+}
+
+pub fn set_menu_choices(time: usize, weather: usize) {
+    TIME_CHOICE.store(time.min(TIMES.len() - 1), Ordering::Relaxed);
+    WEATHER_CHOICE.store(weather.min(WEATHER.len() - 1), Ordering::Relaxed);
+}
+
+/// True when a laptop is not plugged in.
+pub fn on_battery() -> bool {
+    unsafe {
+        let mut power: SYSTEM_POWER_STATUS = zeroed();
+        GetSystemPowerStatus(&mut power) != 0 && power.ACLineStatus == 0
+    }
+}
+
+/// Puts all windows down, or brings them back, like the taskbar does it.
+pub fn put_windows_away(away: bool) {
+    const AWAY: usize = 419;
+    const BACK: usize = 416;
+    unsafe {
+        let taskbar = FindWindowW(w!("Shell_TrayWnd"), null());
+        if !taskbar.is_null() {
+            PostMessageW(taskbar, WM_COMMAND, if away { AWAY } else { BACK }, 0);
+        }
+    }
+}
 
 pub fn weather_choice() -> usize {
     WEATHER_CHOICE.load(Ordering::Relaxed)
@@ -268,6 +306,7 @@ unsafe fn show_menu(window: HWND) {
         // The menu cleans up the smaller one inside it.
         AppendMenuW(menu, MF_POPUP, weather as usize, w!("Weather"));
         AppendMenuW(menu, MF_SEPARATOR, 0, null());
+        AppendMenuW(menu, MF_STRING, MENU_SETTINGS, w!("Settings"));
         AppendMenuW(menu, MF_STRING, MENU_PAUSE, pause);
         let autostart = crate::autostart::is_on();
         let mark = if autostart { MF_CHECKED } else { 0 };
@@ -283,6 +322,7 @@ unsafe fn show_menu(window: HWND) {
             MENU_PAUSE => {
                 PAUSED.fetch_xor(true, Ordering::Relaxed);
             }
+            MENU_SETTINGS => SETTINGS_ASKED.store(true, Ordering::Relaxed),
             MENU_AUTOSTART => {
                 crate::autostart::set(!autostart);
             }
@@ -414,6 +454,20 @@ impl Wallpaper {
             let inside = x >= 0 && y >= 0 && x < self.screen.w && y < self.screen.h;
             (inside && is_desktop(under)).then_some((x, y))
         }
+    }
+
+    /// True when no window lies over this part of the picture.
+    pub fn is_free(&self, (x, y, w, h): (i32, i32, i32, i32)) -> bool {
+        let part = |k: i32| [0, 1, 2].map(move |i| (k * i / 2).min(k - 1));
+        part(w).iter().all(|dx| {
+            part(h).iter().all(|dy| unsafe {
+                let at = POINT {
+                    x: self.screen.x + x + dx,
+                    y: self.screen.y + y + dy,
+                };
+                is_desktop(GetAncestor(WindowFromPoint(at), GA_ROOT))
+            })
+        })
     }
 
     /// True when a window or a full-screen program hides the whole desktop.
@@ -549,8 +603,9 @@ pub enum Press {
 
 /// Notices clicks and holding. Dragging does not count, and neither does
 /// anything that starts on an icon.
-#[derive(Default)]
 pub struct Button {
+    /// Milliseconds until holding counts.
+    pub hold: u128,
     pressed: Option<(std::time::Instant, (i32, i32))>,
     holding: bool,
     /// The mouse was already over the desktop at the last look.
@@ -558,6 +613,15 @@ pub struct Button {
 }
 
 impl Button {
+    pub fn new(hold: u128) -> Self {
+        Self {
+            hold,
+            pressed: None,
+            holding: false,
+            over: false,
+        }
+    }
+
     /// `mouse` is the place over the bare desktop, if it is there.
     pub fn look(&mut self, mouse: Option<(i32, i32)>) -> Option<Press> {
         let state = unsafe {
@@ -576,7 +640,7 @@ impl Button {
         on_icon: impl Fn() -> bool,
     ) -> Option<Press> {
         let Some(at) = mouse else {
-            *self = Self::default();
+            *self = Self::new(self.hold);
             return None;
         };
         let was_over = std::mem::replace(&mut self.over, true);
@@ -584,7 +648,7 @@ impl Button {
             if down {
                 return None;
             }
-            *self = Self::default();
+            *self = Self::new(self.hold);
             return Some(Press::LetGo(at.0, at.1));
         }
         let Some((since, from)) = self.pressed else {
@@ -602,12 +666,12 @@ impl Button {
         let long = since.elapsed().as_millis();
         if !down {
             self.pressed = None;
-            return (still && long < 400).then_some(Press::Click(at.0, at.1));
+            return (still && long < self.hold).then_some(Press::Click(at.0, at.1));
         }
         if !still {
             // A drag. Wait for the next press.
             self.pressed = None;
-        } else if long >= 400 {
+        } else if long >= self.hold {
             self.pressed = None;
             self.holding = true;
             end_desktop_press();
@@ -762,7 +826,7 @@ mod tests {
     const AT: Option<(i32, i32)> = Some((500, 400));
 
     fn press(long: u64, to: (i32, i32), icon: bool) -> (Option<Press>, Option<Press>) {
-        let mut b = Button::default();
+        let mut b = Button::new(400);
         assert_eq!(b.next(true, true, AT, || icon), None);
         std::thread::sleep(Duration::from_millis(long));
         let during = b.next(true, false, Some(to), || icon);
@@ -775,7 +839,7 @@ mod tests {
         assert_eq!(press(5, (502, 400), true), (None, None));
         assert_eq!(press(5, (590, 400), false), (None, None));
         // So quick that the button is already up.
-        let mut b = Button::default();
+        let mut b = Button::new(400);
         // The first one closed a window that was in front.
         assert_eq!(b.next(false, true, AT, || false), None);
         let quick = b.next(false, true, AT, || false);

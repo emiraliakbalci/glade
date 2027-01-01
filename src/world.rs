@@ -2,12 +2,14 @@
 
 use crate::animals::{Hand, Life, Mood, Perch, Place};
 use crate::art::{CLEAR, Canvas, Ramp, dither, hash, lighter, noise};
+use crate::board::{Action, Board};
 use crate::bugs::{Air, Bugs};
 use crate::clock::{Day, Season};
 use crate::garden::{Field, Garden};
 use crate::grass::{Blade, wind};
 use crate::light::Gloom;
 use crate::night::{Fireflies, Shine, Sky};
+use crate::settings::{self, Settings};
 use crate::trees::{Tree, oak, pine};
 use crate::weather::{self, Choice, Show, Weather};
 use crate::wheel::{Tool, Wheel};
@@ -75,6 +77,10 @@ pub struct World {
     bugs: Bugs,
     garden: Garden,
     wheel: Wheel,
+    pub board: Board,
+    pub settings: Settings,
+    /// What the player asked for on the board.
+    pub action: Option<Action>,
     storm: Canvas,
     pub choice: Choice,
     weather: Weather,
@@ -300,6 +306,9 @@ impl World {
             bugs: Bugs::empty(),
             garden: Garden::new(field, 0),
             wheel: Wheel::default(),
+            board: Board::default(),
+            settings: Settings::default(),
+            action: None,
             storm: draw_cloud(0.85, 3, Ramp::Storm),
             choice: Choice::Clear,
             weather: Weather::default(),
@@ -326,7 +335,9 @@ impl World {
 
     /// The mouse button is held still on the bare desktop.
     pub fn hold(&mut self, x: f32, y: f32) {
-        self.wheel.open((x, y), self.w as f32, self.open());
+        if !self.board.is_open() {
+            self.wheel.open((x, y), self.w as f32, self.open());
+        }
     }
 
     /// The button was let go after holding it.
@@ -336,12 +347,15 @@ impl World {
 
     /// True while clicks belong to the wheel or to a tool.
     pub fn is_busy(&self) -> bool {
-        self.wheel.is_open() || self.wheel.tool.is_some()
+        self.board.is_open() || self.wheel.is_open() || self.wheel.tool.is_some()
     }
 
     /// A click on the bare desktop, in world pixels.
     pub fn click(&mut self, x: f32, y: f32) {
-        if self.wheel.is_open() {
+        if self.board.is_open() {
+            let size = (self.w, self.open() as i32);
+            self.action = self.board.click((x, y), size, &mut self.settings);
+        } else if self.wheel.is_open() {
             self.wheel.choose((x, y));
         } else if let Some(tool) = self.wheel.tool {
             self.wheel.keep();
@@ -377,18 +391,38 @@ impl World {
         self.changes += 1;
     }
 
+    /// Opens the board with the settings. `has_old` is whether there is an old
+    /// forest to bring back.
+    pub fn open_board(&mut self, has_old: bool) {
+        self.wheel = Wheel::default();
+        self.board.open(has_old);
+    }
+
+    /// Begins with a new forest, or with a saved one.
+    pub fn start_over(&mut self, seed: i32, saved: Option<&str>) {
+        self.garden.clear(seed);
+        self.life = Life::new(seed, &self.place, self.mood());
+        if let Some(text) = saved {
+            self.load(text);
+        }
+        self.grow(self.now);
+        self.changes += 1;
+    }
+
     /// Lets plants grow up to this time, in seconds since 1970.
     pub fn grow(&mut self, now: f64) {
         self.now = now;
         let since = self.garden.clock().unwrap_or(now);
         let passed = now - since;
+        let pace = self.settings.get(settings::PACE);
         let rained = if passed > 120.0 {
-            weather::rain_between(since, now, &self.season)
+            weather::rain_between(since, now, &self.season, pace)
         } else {
             // Weather from the menu is mostly for the eye.
             let part = if self.choice == Choice::Own { 1.0 } else { 0.2 };
             self.weather.rain * part * passed.max(0.0) as f32 / 3600.0
         };
+        let rained = rained * weather::gain(pace);
         self.garden.grow(now, &self.season, rained);
         self.look_around();
     }
@@ -396,7 +430,8 @@ impl World {
     /// Shows the chosen weather at once, and lets it work for a while.
     pub fn set_weather(&mut self, choice: Choice) {
         self.choice = choice;
-        self.weather = Weather::of(choice, self.now, self.hour, &self.day, &self.season);
+        let sky = (choice, self.settings.get(settings::PACE));
+        self.weather = Weather::of(sky, self.now, self.hour, &self.day, &self.season);
     }
 
     /// For pictures: how dry or wet the ground is, and mist in the air.
@@ -491,6 +526,9 @@ impl World {
         std::mem::swap(&mut next.bugs, &mut self.bugs);
         std::mem::swap(&mut next.garden, &mut self.garden);
         std::mem::swap(&mut next.wheel, &mut self.wheel);
+        std::mem::swap(&mut next.board, &mut self.board);
+        next.settings = self.settings;
+        next.action = self.action;
         next.garden.dress(&next.season);
         std::mem::swap(&mut next.show, &mut self.show);
         std::mem::swap(&mut next.deck, &mut self.deck);
@@ -527,7 +565,8 @@ impl World {
         let dt = dt.clamp(0.0, 0.05);
         self.time += dt;
         let (day, season) = (&self.day, &self.season);
-        let next = Weather::of(self.choice, self.now, self.hour, day, season);
+        let sky = (self.choice, self.settings.get(settings::PACE));
+        let next = Weather::of(sky, self.now, self.hour, day, season);
         self.weather.glide(&next, 1.0 - (-dt / 4.0).exp());
         let wet = if self.garden.is_raining() {
             1.0
@@ -541,8 +580,12 @@ impl World {
         self.hand.update(dt, mouse);
         let mood = self.mood();
         let butterflies = self.bugs.butterflies(self.air());
-        self.life
-            .update(dt, &self.place, mood, &self.hand, &butterflies);
+        // While the board is open, the mouse belongs to the board.
+        let nobody = Hand::default();
+        let seen = self.settings.get(settings::SEE_MOUSE) == 1 && !self.board.is_open();
+        let hand = if seen { &self.hand } else { &nobody };
+        self.life.crowd = [0.5, 1.0, 1.8][self.settings.get(settings::ANIMALS)];
+        self.life.update(dt, &self.place, mood, hand, &butterflies);
         let cat = self.life.pounce();
         self.bugs
             .update(dt, self.time, &self.place, &self.flowers, &self.hand, cat);
@@ -785,6 +828,8 @@ impl World {
         self.garden
             .draw_air(&mut f, self.time, &self.storm, cloud, snowing);
         self.wheel.draw(&mut f, self.hand.at);
+        self.board
+            .draw(&mut f, self.open() as i32, &self.settings, self.hand.at);
         self.frame = f;
         &self.frame
     }
@@ -1097,6 +1142,34 @@ mod tests {
                 assert!(frame.px.iter().all(|&c| (c as usize) < colours));
             }
         }
+    }
+
+    #[test]
+    fn the_board_changes_the_forest_and_brings_an_old_one_back() {
+        let mut world = World::new(320, 180, 7, SUMMER);
+        world.wake(2);
+        world.grow(1.0e6);
+        for i in 0..5 {
+            world.use_tool(Tool::Seeds, 20.0 + i as f32 * 14.0, 140.0);
+        }
+        let old = world.save();
+        world.open_board(false);
+        world.hold(50.0, 50.0);
+        assert!(world.is_busy() && !world.wheel.is_open());
+        run(&mut world, 1.0, Some((200.0, 80.0)));
+        assert!(world.draw().px.iter().all(|&c| c != CLEAR));
+        // The board stays open while the season changes behind it.
+        world.set_day(Day {
+            of_year: 20,
+            moon: 0.2,
+        });
+        assert!(world.board.is_open());
+        world.start_over(9, None);
+        assert!(world.garden.plants.is_empty());
+        world.start_over(9, Some(&old));
+        assert_eq!(world.garden.plants.len(), 5);
+        world.click(2.0, 2.0);
+        assert!(!world.is_busy());
     }
 
     #[test]
