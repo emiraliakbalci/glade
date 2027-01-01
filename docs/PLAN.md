@@ -174,7 +174,7 @@ The user tried it and said it is good. The project is public and version 0.1.0 i
 ## Small additions after 0.1.0
 
 - **See-through taskbar** (asked for and built on 2027-01-02, published as 0.1.1): a choice on the signpost, off at first. Only the background of the taskbar becomes transparent, everything else on it stays the same. Glade renews it about ten times a second, because Windows puts its own background back now and then.
-- **Signpost on upright screens** (built on 2027-01-02): it was too tall there. Now it has two pages with a "More signs" button. Wide screens are unchanged.
+- **Signpost on upright screens** (built on 2027-01-02, published as 0.1.2): it was too tall there. Now it has two pages with a "More signs" button. Wide screens are unchanged.
 
 ## Later ideas
 

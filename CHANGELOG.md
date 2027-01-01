@@ -1,6 +1,6 @@
 # Changes
 
-## Not released yet
+## 0.1.2
 
 - On upright screens the signpost has two pages, so that every sign can be reached.
 
