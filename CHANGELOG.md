@@ -1,5 +1,8 @@
 # Changes
 
+## Not released yet
+
+- A new sign in the settings makes the background of the taskbar see-through.
 ## 0.1.0
 
 The first version.

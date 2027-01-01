@@ -31,14 +31,15 @@ pub const BATTERY: usize = 3;
 pub const SEASON: usize = 4;
 pub const HALF: usize = 5;
 pub const DOUBLE_CLICK: usize = 6;
-pub const HOLD: usize = 7;
-pub const SEE_MOUSE: usize = 8;
+pub const TASKBAR: usize = 7;
+pub const HOLD: usize = 8;
+pub const SEE_MOUSE: usize = 9;
 /// Settings up to here are on the board. The others are in the tray menu.
-pub const ON_BOARD: usize = 9;
-pub const TIME: usize = 9;
-pub const WEATHER: usize = 10;
+pub const ON_BOARD: usize = 10;
+pub const TIME: usize = 10;
+pub const WEATHER: usize = 11;
 
-pub const ITEMS: [Item; 11] = [
+pub const ITEMS: [Item; 12] = [
     item("animals", "Animals", &["Few", "Normal", "Many"], 1),
     item("pace", "Weather changes", &["Rarely", "Normal", "Often"], 1),
     item("drawing", "Movement", &["Saving", "Normal", "Smooth"], 1),
@@ -51,6 +52,7 @@ pub const ITEMS: [Item; 11] = [
     ),
     item("half", "Half of the world", &["North", "South"], 0),
     item("hide-icons", "Hide icons", &["Never", "Double-click"], 1),
+    item("taskbar", "Taskbar", &["Normal", "Clear"], 0),
     item(
         "hold",
         "Hold for the wheel",

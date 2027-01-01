@@ -49,9 +49,15 @@ impl Plan {
     fn new(w: i32, open: i32) -> Self {
         let narrow = w < 206;
         let wide = if narrow { w - 4 } else { 194 };
-        let row = if narrow { 21 } else { ROW };
         let buttons = if narrow { ROW * 2 } else { ROW };
-        let high = TITLE + row * ON_BOARD as i32 + buttons + 9;
+        let high_with = |row: i32| TITLE + row * ON_BOARD as i32 + buttons + 9;
+        // A low screen gets thinner signs.
+        let row = match narrow {
+            true => 21,
+            false if high_with(ROW) > open => ROW - 1,
+            false => ROW,
+        };
+        let high = high_with(row);
         let x = (w - wide) / 2;
         Self {
             x,

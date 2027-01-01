@@ -22,6 +22,8 @@ mod settings;
 #[cfg(windows)]
 mod setup;
 mod sprites;
+#[cfg(windows)]
+mod taskbar;
 mod text;
 mod trees;
 mod weather;
@@ -320,6 +322,7 @@ fn run(always: bool) -> i32 {
     };
     let mut colours = Vec::new();
     let mut icons = Icons { started: false };
+    let mut taskbar = taskbar::Taskbar::default();
     let mut settings = Settings::load(&save::read_settings());
     desktop::set_menu_choices(
         settings.get(settings::TIME),
@@ -400,6 +403,7 @@ fn run(always: bool) -> i32 {
                 settings = world.settings;
                 save::write_settings(&settings.save());
             }
+            taskbar.show(settings.get(settings::TASKBAR) == 1);
             button.hold = [280, 400, 800][settings.get(settings::HOLD)];
             let still = battery && settings.get(settings::BATTERY) == 2 && !always;
             if still {

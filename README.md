@@ -24,7 +24,7 @@ Icons in the way? Double-click an empty part of the desktop to hide them, and ag
 
 The forest has its own weather: showers, snow, thunderstorms far behind the hills, morning mist, windy days, and a rainbow when the sun comes back. Animals wait under the trees until the rain is over. After many dry days the grass turns yellow and the pond shrinks, and after a lot of rain it spills over. It always recovers, and you can help: water it, plant trees, or dig ponds that take up extra water.
 
-Pick Settings in the tree icon menu and a signpost appears in the forest. There you choose how many animals come, how often the weather changes, how much power Glade uses, the season or the southern half of the world, and how the mouse works. You can also begin with a new forest there, and bring the old one back.
+Pick Settings in the tree icon menu and a signpost appears in the forest. There you choose how many animals come, how often the weather changes, how much power Glade uses, the season or the southern half of the world, how the mouse works, and whether the background of the taskbar is see-through. You can also begin with a new forest there, and bring the old one back.
 
 **Early version.** See [the plan](docs/PLAN.md).
 
@@ -67,6 +67,7 @@ cargo run --release -- --here
 - It stops drawing when a window covers the whole desktop.
 - It uses no internet and collects nothing.
 - Your forest is kept in one small text file: `%APPDATA%\Glade\forest.txt`. Delete it while Glade is closed to start over.
+- The see-through taskbar is off at first. Only its background changes, never its buttons, icons or clock. It is made for Windows 10 and may do nothing on Windows 11.
 - It fills the main screen only, for now.
 - It is small: one file under 1 MB, about 9 MB of memory, and about 2% of one processor core on the computer it was made on.
 - Tested on Windows 10. Windows 11 should work but has not been tested.
