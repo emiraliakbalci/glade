@@ -59,9 +59,18 @@ pub fn set_aside() {
 /// Remembers that Glade hid the desktop icons, so that closing Glade can
 /// bring them back, and the next start can hide them again.
 pub fn note_icons_hidden(hidden: bool) {
+    set_note("icons-hidden", hidden);
+}
+
+pub fn icons_hidden() -> bool {
+    has_note("icons-hidden")
+}
+
+/// A note is an empty file: it is there or it is not.
+pub fn set_note(name: &str, there: bool) {
     if let Some(folder) = folder() {
-        let note = folder.join("icons-hidden");
-        if hidden {
+        let note = folder.join(name);
+        if there {
             let _ = fs::create_dir_all(&folder).and_then(|()| fs::write(note, ""));
         } else {
             let _ = fs::remove_file(note);
@@ -69,6 +78,24 @@ pub fn note_icons_hidden(hidden: bool) {
     }
 }
 
-pub fn icons_hidden() -> bool {
-    folder().is_some_and(|f| f.join("icons-hidden").exists())
+pub fn has_note(name: &str) -> bool {
+    folder().is_some_and(|f| f.join(name).exists())
+}
+
+/// Deletes everything that Glade wrote, and nothing else.
+pub fn delete_all() {
+    let Some(folder) = folder() else { return };
+    for name in [
+        "forest.txt",
+        "forest.new",
+        "forest.old",
+        "forest.before",
+        "settings.txt",
+        "icons-hidden",
+        "setup-no",
+    ] {
+        let _ = fs::remove_file(folder.join(name));
+    }
+    // This only works when the folder is empty.
+    let _ = fs::remove_dir(folder);
 }

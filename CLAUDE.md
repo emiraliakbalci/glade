@@ -26,7 +26,8 @@ Run the independent ones side by side, and keep each script to about a minute.
 
 - `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`
 - `cargo run --release -- --snapshot out.bmp date=2027-01-20 hour=22` draws one picture without touching the desktop. Look at a few dates and hours.
-- For changes to the desktop part: run it for real, look at it behind the icons, measure processor and memory use, then run `glade --quit` and check that the old desktop picture is back.
+- `cargo test --release film -- --ignored` makes the moving picture for the README and the icon again.
+- For changes to the desktop part: run it for real (`glade --here`, without the question about moving in), look at it behind the icons, measure processor and memory use, then run `glade --quit` and check that the old desktop picture is back.
 
 ## How a round runs
 

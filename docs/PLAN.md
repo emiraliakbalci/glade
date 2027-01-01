@@ -148,7 +148,28 @@ Decided while building:
 
 Not checked: clicking the signpost with a real mouse, a laptop on battery, Windows 11, several screens.
 
-### Round 7: optimization and first GitHub release
+### Round 7: optimization and first GitHub release (built 2027-01-01, not published yet)
+
+Answers (2027-01-01):
+
+- **Public:** only after the user has tried Glade with their own mouse and says it is good. Until then the project stays private.
+- **Download:** one file that sets itself up. It asks once whether to copy itself to a fixed place, and it can remove itself again.
+- **Lighter:** both, half and half: less work for the processor, and smoother while the mouse is on the desktop.
+- **Front page:** a short moving picture first, still pictures below.
+
+Decided while building:
+
+- Drawing one picture takes a third to a half of the time it took before, and looks exactly the same. On the real desktop, on a clear summer day with the mouse away, Glade went from about 3.5% to about 2% of one processor core.
+- With the mouse on the desktop it now aims for about 45 pictures a second, was 30.
+- Sending only the changed part of the picture to the screen was tried. It was slower, so the whole picture is still sent.
+- Glade moves in to `%LOCALAPPDATA%\Programs\Glade`, without administrator rights. It shows up in the Start menu and in the Windows list of apps. Removing it keeps the forest unless the user says otherwise.
+- A newer `glade.exe` offers to replace the older one that lives there.
+- The program needs no extra files from Microsoft, and a processor from about 2009 or later.
+- The moving picture and the icon are made by the program's own code (`src/film.rs`), which is not part of the released file.
+
+Not checked: the wheel, the signpost and the double-click with a real mouse, the smoother pace with a real mouse, a laptop on battery, a real restart, Windows 11, several screens, the Windows warning about unknown programs, and the questions shown when removing Glade by hand.
+
+Left to do: the user tries it. Then the project becomes public and version 0.1.0 is published.
 
 ## Later ideas
 

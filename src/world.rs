@@ -398,6 +398,12 @@ impl World {
         self.board.open(has_old);
     }
 
+    /// For films: puts the tool away.
+    #[cfg(test)]
+    pub fn wheel_away(&mut self) {
+        self.wheel = Wheel::default();
+    }
+
     /// Begins with a new forest, or with a saved one.
     pub fn start_over(&mut self, seed: i32, saved: Option<&str>) {
         self.garden.clear(seed);
@@ -840,7 +846,10 @@ impl World {
         first.map_or(self.h, |i| i as i32 / self.w)
     }
 
+    /// `lift` is the height of the ground.
     fn draw_tree(&self, f: &mut Canvas, tree: &Tree, lift: i32) {
+        /// Sine and cosine of 0.16, the step of a wave from pixel to pixel.
+        const STEP: (f32, f32) = (0.159_318_21, 0.987_227_26);
         let t = self.time;
         let gust = wind(tree.x as f32, t, self.weather.wind);
         for part in &tree.parts {
@@ -854,11 +863,21 @@ impl World {
                 let up = ((tree.y - y) as f32 / tree.height).clamp(0.0, 1.0);
                 let shift = (gust * tree.sway * up.powf(1.5) + wobble * up).round() as i32;
                 let x = tree.x + part.dx + shift;
+                if !part.leaves || gust <= 0.4 {
+                    f.stamp_row(&part.sprite, sy, x, y - lift, |_, c| c);
+                    continue;
+                }
+                // Waves of light run through the leaves with the wind. The
+                // sine is carried from pixel to pixel instead of counted anew.
+                let first = (x + (-x).max(0)) as f32;
+                let (mut sin, mut cos) = (first * 0.16 - y as f32 * 0.07 - t * 1.7).sin_cos();
                 f.stamp_row(&part.sprite, sy, x, y - lift, |px, c| {
-                    // Waves of light run through the leaves with the wind.
-                    let spot = hash((px - shift) >> 1, y >> 1);
-                    let wave = (px as f32 * 0.16 - y as f32 * 0.07 - t * 1.7).sin();
-                    if part.leaves && wave * gust + spot * 0.6 > 1.0 {
+                    let wave = sin;
+                    (sin, cos) = (sin * STEP.1 + cos * STEP.0, cos * STEP.1 - sin * STEP.0);
+                    if wave * gust > 0.4
+                        && c != CLEAR
+                        && wave * gust + hash((px - shift) >> 1, y >> 1) * 0.6 > 1.0
+                    {
                         self.lighter[c as usize]
                     } else {
                         c
@@ -1292,5 +1311,65 @@ mod tests {
         let steady = |b: &Blade| b.lean.abs() <= b.height as f32 * 1.5;
         assert!(world.blades.iter().all(steady));
         assert!(world.draw().px.iter().all(|&c| c != CLEAR));
+    }
+}
+
+#[cfg(test)]
+mod speed {
+    use super::*;
+    use std::time::Instant;
+
+    /// `cargo test --release speed -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn where_the_time_goes() {
+        for (name, of_year, choice, busy) in [
+            ("summer", 190, Choice::Clear, false),
+            ("full garden", 190, Choice::Clear, true),
+            ("storm", 190, Choice::Storm, true),
+            ("fog", 120, Choice::Fog, true),
+            ("winter", 15, Choice::Rain, true),
+        ] {
+            let mut world = World::new(320, 180, 7, Day { of_year, moon: 0.5 });
+            world.wake(3);
+            world.grow(1.0e6);
+            for i in 0..if busy { 50 } else { 0 } {
+                let (x, y) = (hash(i, 1) * 320.0, 135.0 + hash(i, 2) * 25.0);
+                world.use_tool(Tool::Seeds, x, y);
+            }
+            world.grow(1.0e6 + 8.0 * 86_400.0);
+            world.set_weather(choice);
+            let mut spent = [0.0; 4];
+            let mut before = world.draw().clone();
+            let (mut changed, mut rows) = (0, 0);
+            for i in 0..400 {
+                let a = Instant::now();
+                world.grow(1.7e6 + i as f64 * 0.066);
+                let b = Instant::now();
+                world.update(0.033, Some((i as f32, 120.0)));
+                world.update(0.033, Some((i as f32, 120.0)));
+                let c = Instant::now();
+                let palette = world.palette();
+                let d = Instant::now();
+                let frame = world.draw();
+                let e = Instant::now();
+                std::hint::black_box(&palette);
+                for (sum, (x, y)) in spent.iter_mut().zip([(a, b), (b, c), (c, d), (d, e)]) {
+                    *sum += (y - x).as_secs_f64() * 1000.0 / 400.0;
+                }
+                let w = frame.w as usize;
+                for (new, old) in frame.px.chunks(w).zip(before.px.chunks(w)) {
+                    changed += new.iter().zip(old).filter(|(a, b)| a != b).count();
+                    rows += usize::from(new != old);
+                }
+                before.px.copy_from_slice(&frame.px);
+            }
+            let [grow, update, palette, draw] = spent;
+            println!(
+                "{name:12} grow {grow:.3} update {update:.3} palette {palette:.3} draw {draw:.3} ms; changed pixels {:.1}%, rows {:.0}%",
+                changed as f64 / 400.0 / 576.0,
+                rows as f64 / 400.0 / 1.8
+            );
+        }
     }
 }

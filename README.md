@@ -2,7 +2,7 @@
 
 A living pixel-art forest clearing behind your desktop icons.
 
-![The same forest on a summer day, an autumn evening and a winter night](docs/images/glade.png)
+![A day in the forest: sunrise, planting a seed with the tool wheel, rain, a rainbow, and a night with fireflies](docs/images/glade.gif)
 
 Glade replaces your desktop picture with a small forest that lives by your clock. The sun rises and sets, the moon has its real shape, leaves turn and fall, and snow builds up in winter. The grass bends away from your mouse, and on summer nights there are fireflies.
 
@@ -28,19 +28,36 @@ Pick Settings in the tree icon menu and a signpost appears in the forest. There 
 
 **Early version.** See [the plan](docs/PLAN.md).
 
-## Try it
+| | |
+| --- | --- |
+| ![Autumn evening](docs/images/autumn.png) | ![Winter](docs/images/winter.png) |
+| ![A thunderstorm far behind the hills](docs/images/storm.png) | ![Morning mist](docs/images/mist.png) |
+| ![The tool wheel](docs/images/wheel.png) | ![The signpost with the settings](docs/images/settings.png) |
+
+## Get it
+
+1. Download `glade.exe` from the [releases page](https://github.com/emiraliakbalci/glade/releases).
+2. Start it. Glade asks once whether it should move in: it copies itself to your own programs folder and adds itself to the Start menu. If you say no, it just runs from where it is.
+
+Windows may say that it does not know this program, because it is new and not signed. Click "More info" and then "Run anyway", or build it yourself from the source below.
+
+To remove it, open the Windows settings, go to Apps and choose Glade. It asks whether you want to keep your forest.
+
+Glade puts a small pine tree next to the clock. Click it to choose a time of day or the weather, open the settings, pause, start Glade with Windows, or close. Closing brings your own desktop picture back.
+
+## Build it yourself
 
 You need Windows and [Rust](https://rustup.rs).
 
 ```
-cargo run --release
+cargo run --release -- --here
 ```
-
-Glade puts a small pine tree next to the clock. Click it to choose a time of day or the weather, open the settings, pause, start Glade with Windows, or close. Closing brings your own desktop picture back.
 
 | Command | What it does |
 | --- | --- |
 | `glade` | Starts the forest |
+| `glade --here` | Starts it without asking to move in |
+| `glade --install` and `glade --uninstall` | Moves in or out |
 | `glade --quit` | Closes the running forest |
 | `glade --autostart on` | Starts Glade when you sign in to Windows (`off` stops that) |
 | `glade --snapshot picture.bmp date=2027-10-15 hour=18 seed=3` | Saves one picture without touching the desktop |
@@ -51,7 +68,7 @@ Glade puts a small pine tree next to the clock. Click it to choose a time of day
 - It uses no internet and collects nothing.
 - Your forest is kept in one small text file: `%APPDATA%\Glade\forest.txt`. Delete it while Glade is closed to start over.
 - It fills the main screen only, for now.
-- Seasons follow the northern half of the world.
+- It is small: one file under 1 MB, about 9 MB of memory, and about 2% of one processor core on the computer it was made on.
 - Tested on Windows 10. Windows 11 should work but has not been tested.
 
 ## Licence

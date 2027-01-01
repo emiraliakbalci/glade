@@ -12,7 +12,10 @@ use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
 use windows_sys::Win32::System::SystemInformation::GetLocalTime;
-use windows_sys::Win32::System::Threading::CreateMutexW;
+use windows_sys::Win32::System::Threading::{
+    CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, CreateMutexW, CreateWaitableTimerExW, SetWaitableTimer,
+    TIMER_ALL_ACCESS,
+};
 use windows_sys::Win32::UI::Accessibility::AccessibleObjectFromWindow;
 use windows_sys::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
@@ -586,7 +589,20 @@ pub fn wait(ms: u32) -> bool {
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
-        MsgWaitForMultipleObjects(0, null(), 0, ms, QS_ALLINPUT);
+        // Normal waiting is only exact to about 16 milliseconds.
+        static TIMER: AtomicUsize = AtomicUsize::new(0);
+        if TIMER.load(Ordering::Relaxed) == 0 {
+            let exact = CREATE_WAITABLE_TIMER_HIGH_RESOLUTION;
+            let made = CreateWaitableTimerExW(null(), null(), exact, TIMER_ALL_ACCESS);
+            TIMER.store(made as usize, Ordering::Relaxed);
+        }
+        let timer = TIMER.load(Ordering::Relaxed) as HANDLE;
+        let due = -i64::from(ms) * 10_000;
+        if !timer.is_null() && SetWaitableTimer(timer, &due, 0, None, null(), 0) != 0 {
+            MsgWaitForMultipleObjects(1, &timer, 0, ms + 50, QS_ALLINPUT);
+        } else {
+            MsgWaitForMultipleObjects(0, null(), 0, ms, QS_ALLINPUT);
+        }
         true
     }
 }

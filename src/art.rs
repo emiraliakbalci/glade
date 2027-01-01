@@ -257,18 +257,23 @@ impl Canvas {
         sy: i32,
         x: i32,
         y: i32,
-        recolour: impl Fn(i32, u8) -> u8,
+        mut recolour: impl FnMut(i32, u8) -> u8,
     ) {
         if y < 0 || y >= self.h {
             return;
         }
         let from = (-x).max(0);
         let to = (self.w - x).min(src.w);
-        for sx in from..to {
-            let c = src.px[(sy * src.w + sx) as usize];
-            if c != CLEAR {
-                self.px[(y * self.w + x + sx) as usize] = recolour(x + sx, c);
-            }
+        if from >= to {
+            return;
+        }
+        let row = (sy * src.w) as usize;
+        let source = &src.px[row + from as usize..row + to as usize];
+        let start = (y * self.w + x + from) as usize;
+        let target = &mut self.px[start..start + source.len()];
+        for (i, (to, &c)) in target.iter_mut().zip(source).enumerate() {
+            let new = recolour(x + from + i as i32, c);
+            *to = if c == CLEAR { *to } else { new };
         }
     }
 

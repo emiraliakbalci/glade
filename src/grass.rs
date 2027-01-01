@@ -65,6 +65,7 @@ impl Blade {
     pub fn draw(&self, f: &mut Canvas, lift: i32, wet: f32) {
         let tall = self.height as f32;
         let bend = (self.lean / tall).clamp(-1.0, 1.0);
+        let flat = 1.0 - 0.4 * bend * bend;
         let foot = self.y - lift;
         let lush = wet > 0.0 && wet > crate::art::hash(self.x, self.y + 300);
         let dry = -wet > crate::art::hash(self.x, self.y + 301);
@@ -72,8 +73,9 @@ impl Blade {
         let mut tip = (self.x, foot);
         for j in 0..=self.height {
             let up = j as f32 / tall;
-            let x = self.x + (self.lean * up.powf(1.5)).round() as i32;
-            let y = foot - (j as f32 * (1.0 - 0.4 * bend * bend)).round() as i32;
+            // Much cheaper than `powf` and `round`, and this runs all day.
+            let x = self.x + (self.lean * up * up.sqrt() + 0.5).floor() as i32;
+            let y = foot - (j as f32 * flat + 0.5) as i32;
             let colour = match self.ramp {
                 Ramp::Meadow if dry => Ramp::Dry.at(if up > 0.8 { 0.7 } else { 0.0 }),
                 Ramp::Front if dry => Ramp::Dry.at(0.05 + up * 0.5),

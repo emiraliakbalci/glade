@@ -40,14 +40,16 @@ pub fn is_on() -> bool {
 
 /// Returns false when Windows did not accept the change.
 pub fn set(on: bool) -> bool {
+    if !on {
+        unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, RUN, NAME) };
+        return !is_on();
+    }
+    std::env::current_exe().is_ok_and(|program| set_for(&program))
+}
+
+/// Starts the program at this place with Windows.
+pub fn set_for(program: &std::path::Path) -> bool {
     unsafe {
-        if !on {
-            RegDeleteKeyValueW(HKEY_CURRENT_USER, RUN, NAME);
-            return !is_on();
-        }
-        let Ok(program) = std::env::current_exe() else {
-            return false;
-        };
         use std::os::windows::ffi::OsStrExt;
         let quote = u16::from(b'"');
         let mut line = vec![quote];

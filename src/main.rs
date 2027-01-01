@@ -10,6 +10,8 @@ mod bugs;
 mod clock;
 #[cfg(windows)]
 mod desktop;
+#[cfg(test)]
+mod film;
 mod garden;
 mod grass;
 mod light;
@@ -17,6 +19,8 @@ mod night;
 #[cfg(windows)]
 mod save;
 mod settings;
+#[cfg(windows)]
+mod setup;
 mod sprites;
 mod text;
 mod trees;
@@ -49,12 +53,24 @@ fn main() {
         #[cfg(windows)]
         ["--autostart", choice @ ("on" | "off")] => i32::from(!autostart::set(*choice == "on")),
         #[cfg(windows)]
-        [] => run(false),
+        [] => {
+            if setup::greet() {
+                run(false)
+            } else {
+                0
+            }
+        }
+        #[cfg(windows)]
+        ["--here"] => run(false),
+        #[cfg(windows)]
+        ["--install"] => i32::from(setup::install().is_err()),
+        #[cfg(windows)]
+        ["--uninstall", rest @ ..] => setup::uninstall(rest == ["--quiet"]),
         #[cfg(windows)]
         ["--always"] => run(true),
         _ => {
             eprintln!(
-                "Use: glade [--always | --quit | --autostart on/off | --snapshot FILE.bmp [OPTION=VALUE]...]"
+                "Use: glade [--here | --always | --quit | --install | --uninstall | --autostart on/off | --snapshot FILE.bmp [OPTION=VALUE]...]"
             );
             eprintln!("Options: date=2027-06-21 hour=22.5 seconds=5 mouse=160,150 seed=1 age=7");
             eprintln!("  weather=2 (1 clear, 2 rain, 3 storm, 4 fog, 5 windy) water=-1 rainbow=1");
@@ -478,7 +494,7 @@ fn run(always: bool) -> i32 {
             } else {
                 settings.get(settings::DRAWING)
             };
-            let (quick, calm) = [(66, 100), (33, 66), (16, 33)][drawing];
+            let (quick, calm) = [(66, 100), (22, 66), (16, 33)][drawing];
             let pace = match (resting, now < lively_until) {
                 (true, _) => 250,
                 (false, true) => quick,
