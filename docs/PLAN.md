@@ -103,7 +103,10 @@ Built (2027-01-01). What changed from the plan, and why:
 Not checked: the wheel with a real mouse, Windows 11, several screens.
 
 ### Round 5: weather and soft balance
-### Round 6: settings and start with Windows
+### Round 6: settings
+
+Start with Windows was asked for earlier and is built (2027-01-01): a choice in the tree icon menu, off until you pick it.
+
 ### Round 7: optimization and first GitHub release
 
 ## Later ideas

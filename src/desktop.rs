@@ -27,6 +27,7 @@ const TRAY_MESSAGE: u32 = WM_APP + 1;
 const TRAY_ID: u32 = 1;
 const MENU_PAUSE: usize = 1;
 const MENU_QUIT: usize = 2;
+const MENU_AUTOSTART: usize = 3;
 const MENU_TIMES: usize = 10;
 
 static PAUSED: AtomicBool = AtomicBool::new(false);
@@ -242,6 +243,10 @@ unsafe fn show_menu(window: HWND) {
         }
         AppendMenuW(menu, MF_SEPARATOR, 0, null());
         AppendMenuW(menu, MF_STRING, MENU_PAUSE, pause);
+        let autostart = crate::autostart::is_on();
+        let mark = if autostart { MF_CHECKED } else { 0 };
+        let name = w!("Start with Windows");
+        AppendMenuW(menu, MF_STRING | mark, MENU_AUTOSTART, name);
         AppendMenuW(menu, MF_STRING, MENU_QUIT, w!("Close Glade"));
         let mut at = POINT { x: 0, y: 0 };
         GetCursorPos(&mut at);
@@ -251,6 +256,9 @@ unsafe fn show_menu(window: HWND) {
         match TrackPopupMenu(menu, flags, at.x, at.y, 0, window, null()) as usize {
             MENU_PAUSE => {
                 PAUSED.fetch_xor(true, Ordering::Relaxed);
+            }
+            MENU_AUTOSTART => {
+                crate::autostart::set(!autostart);
             }
             MENU_QUIT => PostQuitMessage(0),
             id if (MENU_TIMES..MENU_TIMES + TIMES.len()).contains(&id) => {

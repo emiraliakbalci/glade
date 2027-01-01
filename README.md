@@ -30,12 +30,13 @@ You need Windows and [Rust](https://rustup.rs).
 cargo run --release
 ```
 
-Glade puts a small pine tree next to the clock. Click it to choose a time of day, pause or close. Closing brings your own desktop picture back.
+Glade puts a small pine tree next to the clock. Click it to choose a time of day, pause, start Glade with Windows, or close. Closing brings your own desktop picture back.
 
 | Command | What it does |
 | --- | --- |
 | `glade` | Starts the forest |
 | `glade --quit` | Closes the running forest |
+| `glade --autostart on` | Starts Glade when you sign in to Windows (`off` stops that) |
 | `glade --snapshot picture.bmp date=2027-10-15 hour=18 seed=3` | Saves one picture without touching the desktop |
 
 ## Good to know

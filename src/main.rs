@@ -3,6 +3,8 @@
 
 mod animals;
 mod art;
+#[cfg(windows)]
+mod autostart;
 mod bugs;
 mod clock;
 #[cfg(windows)]
@@ -39,11 +41,15 @@ fn main() {
         #[cfg(windows)]
         ["--quit"] => i32::from(!desktop::ask_running_to_quit()),
         #[cfg(windows)]
+        ["--autostart", choice @ ("on" | "off")] => i32::from(!autostart::set(*choice == "on")),
+        #[cfg(windows)]
         [] => run(false),
         #[cfg(windows)]
         ["--always"] => run(true),
         _ => {
-            eprintln!("Use: glade [--always | --quit | --snapshot FILE.bmp [OPTION=VALUE]...]");
+            eprintln!(
+                "Use: glade [--always | --quit | --autostart on/off | --snapshot FILE.bmp [OPTION=VALUE]...]"
+            );
             eprintln!("Options: date=2027-06-21 hour=22.5 seconds=5 mouse=160,150 seed=1 age=7");
             eprintln!("  wheel=100,80 use=TOOL,X,Y (0 rain, 1 seeds, 2 treats, 3 dig, 4 raise)");
             2
