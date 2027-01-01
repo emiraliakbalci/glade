@@ -16,7 +16,9 @@ use windows_sys::Win32::UI::Accessibility::AccessibleObjectFromWindow;
 use windows_sys::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
 };
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    GetAsyncKeyState, GetDoubleClickTime, VK_LBUTTON, VK_RBUTTON,
+};
 use windows_sys::Win32::UI::Shell::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 use windows_sys::core::{BOOL, GUID, PCWSTR, w};
@@ -588,6 +590,57 @@ impl Button {
     }
 }
 
+/// Knows when a click is the second half of a double-click.
+#[derive(Default)]
+pub struct DoubleClick {
+    last: Option<(std::time::Instant, (i32, i32))>,
+}
+
+impl DoubleClick {
+    pub fn is_second(&mut self, x: i32, y: i32) -> bool {
+        let limit = unsafe { GetDoubleClickTime() };
+        let second = self.last.take().is_some_and(|(since, (ax, ay))| {
+            let near = (x - ax).abs() < 12 && (y - ay).abs() < 12;
+            near && since.elapsed().as_millis() <= u128::from(limit)
+        });
+        if !second {
+            self.last = Some((std::time::Instant::now(), (x, y)));
+        }
+        second
+    }
+
+    pub fn forget(&mut self) {
+        self.last = None;
+    }
+}
+
+/// Whether the desktop icons can be seen, if there is a desktop.
+pub fn icons_shown() -> Option<bool> {
+    unsafe { icon_list().map(|list| IsWindowVisible(list) != 0) }
+}
+
+/// Shows or hides the icons the way the desktop menu does it, so that "Show
+/// desktop icons" there stays right.
+pub fn show_icons(show: bool) {
+    const SWITCH_ICONS: usize = 0x7402;
+    if icons_shown() != Some(!show) {
+        return;
+    }
+    unsafe {
+        let Some(list) = icon_list() else { return };
+        let mut result = 0;
+        SendMessageTimeoutW(
+            GetParent(list),
+            WM_COMMAND,
+            SWITCH_ICONS,
+            0,
+            SMTO_ABORTIFHUNG,
+            1000,
+            &mut result,
+        );
+    }
+}
+
 /// The list that holds the desktop icons.
 unsafe fn icon_list() -> Option<HWND> {
     unsafe extern "system" fn find(hwnd: HWND, lp: LPARAM) -> BOOL {
@@ -719,6 +772,32 @@ mod tests {
             println!();
         }
         println!("slowest answer: {slowest} microseconds");
+    }
+
+    #[test]
+    fn two_quick_clicks_in_one_place_are_a_double_click() {
+        let mut d = DoubleClick::default();
+        assert!(!d.is_second(100, 100));
+        assert!(d.is_second(103, 99));
+        // A third click starts again.
+        assert!(!d.is_second(103, 99));
+        assert!(!d.is_second(300, 99));
+        d.forget();
+        assert!(!d.is_second(300, 99));
+        let wait = unsafe { GetDoubleClickTime() } + 60;
+        std::thread::sleep(Duration::from_millis(wait.into()));
+        assert!(!d.is_second(300, 99));
+    }
+
+    /// Needs a real desktop, and blinks its icons once.
+    #[test]
+    #[ignore]
+    fn icons_hide_and_come_back() {
+        let before = icons_shown().expect("no desktop");
+        show_icons(!before);
+        let changed = icons_shown();
+        show_icons(before);
+        assert_eq!((changed, icons_shown()), (Some(!before), Some(before)));
     }
 
     #[test]

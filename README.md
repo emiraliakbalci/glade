@@ -20,6 +20,8 @@ Hold the left mouse button on an empty part of the desktop and a wooden wheel op
 
 The tool hangs at your mouse and every click uses it. Pick the middle of the wheel to put it away, or leave the mouse alone for ten seconds.
 
+Icons in the way? Double-click an empty part of the desktop to hide them, and again to bring them back. They also come back when you close Glade.
+
 **Early version.** Weather is planned. See [the plan](docs/PLAN.md).
 
 ## Try it

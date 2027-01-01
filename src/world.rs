@@ -309,6 +309,11 @@ impl World {
         self.wheel.let_go((x, y));
     }
 
+    /// True while clicks belong to the wheel or to a tool.
+    pub fn is_busy(&self) -> bool {
+        self.wheel.is_open() || self.wheel.tool.is_some()
+    }
+
     /// A click on the bare desktop, in world pixels.
     pub fn click(&mut self, x: f32, y: f32) {
         if self.wheel.is_open() {

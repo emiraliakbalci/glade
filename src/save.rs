@@ -32,3 +32,20 @@ pub fn set_aside() {
         let _ = fs::rename(folder.join("forest.txt"), folder.join("forest.old"));
     }
 }
+
+/// Remembers that Glade hid the desktop icons, so that closing Glade can
+/// bring them back, and the next start can hide them again.
+pub fn note_icons_hidden(hidden: bool) {
+    if let Some(folder) = folder() {
+        let note = folder.join("icons-hidden");
+        if hidden {
+            let _ = fs::create_dir_all(&folder).and_then(|()| fs::write(note, ""));
+        } else {
+            let _ = fs::remove_file(note);
+        }
+    }
+}
+
+pub fn icons_hidden() -> bool {
+    folder().is_some_and(|f| f.join("icons-hidden").exists())
+}

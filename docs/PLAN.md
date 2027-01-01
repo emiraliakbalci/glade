@@ -102,6 +102,8 @@ Built (2027-01-01). What changed from the plan, and why:
 
 Not checked: the wheel with a real mouse, Windows 11, several screens.
 
+Added later (2027-01-01), asked for by the user: a double-click on an empty spot hides and shows the desktop icons. Not while a tool is held, because quick clicks belong to the tool. Closing Glade brings the icons back, and the next start hides them again.
+
 ### Round 5: weather and soft balance
 ### Round 6: settings
 

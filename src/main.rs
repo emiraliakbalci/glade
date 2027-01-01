@@ -195,6 +195,46 @@ fn keep(world: &World) {
     let _ = save::write(&world.save());
 }
 
+/// Hides and shows the desktop icons, and brings them back at the end.
+#[cfg(windows)]
+struct Icons {
+    started: bool,
+}
+
+#[cfg(windows)]
+impl Icons {
+    /// Hides them again if they were hidden last time.
+    fn start(&mut self) {
+        if !self.started && save::icons_hidden() {
+            desktop::show_icons(false);
+        }
+        self.started = true;
+    }
+
+    fn switch(&self) {
+        let Some(shown) = desktop::icons_shown() else {
+            return;
+        };
+        save::note_icons_hidden(shown);
+        desktop::show_icons(!shown);
+    }
+}
+
+#[cfg(windows)]
+impl Drop for Icons {
+    fn drop(&mut self) {
+        if !self.started || !save::icons_hidden() {
+            return;
+        }
+        if desktop::icons_shown() == Some(true) {
+            // The user brought them back with the desktop menu.
+            save::note_icons_hidden(false);
+        } else {
+            desktop::show_icons(true);
+        }
+    }
+}
+
 /// Runs the wallpaper until the user closes it. `always` keeps drawing even
 /// when the desktop is hidden, which is only useful for checking.
 #[cfg(windows)]
@@ -209,6 +249,7 @@ fn run(always: bool) -> i32 {
         return 1;
     };
     let mut colours = Vec::new();
+    let mut icons = Icons { started: false };
 
     // The outer loop starts again when the screen or the desktop changes.
     loop {
@@ -219,6 +260,7 @@ fn run(always: bool) -> i32 {
             }
             continue;
         };
+        icons.start();
         let (scale, w, h) = fit(screen.w, screen.h);
         let ((y, m, d), clock) = desktop::now();
         let day = Day::from_date(y, m, d);
@@ -232,6 +274,7 @@ fn run(always: bool) -> i32 {
         }
         let mut last_mouse = None;
         let mut button = desktop::Button::default();
+        let mut double = desktop::DoubleClick::default();
         let mut saved = (world.changes, Instant::now());
         let mut palette = world.palette();
         let mut palette_hour = world.hour;
@@ -267,7 +310,16 @@ fn run(always: bool) -> i32 {
                 let mouse = wallpaper.mouse();
                 let small = |x: i32, y: i32| (x as f32 / scale as f32, y as f32 / scale as f32);
                 match button.look(mouse) {
-                    Some(desktop::Press::Click(x, y)) => world.click(small(x, y).0, small(x, y).1),
+                    Some(desktop::Press::Click(x, y)) => {
+                        if world.is_busy() {
+                            double.forget();
+                        }
+                        if !world.is_busy() && double.is_second(x, y) {
+                            icons.switch();
+                        } else {
+                            world.click(small(x, y).0, small(x, y).1);
+                        }
+                    }
                     Some(desktop::Press::Hold(x, y)) => world.hold(small(x, y).0, small(x, y).1),
                     Some(desktop::Press::LetGo(x, y)) => {
                         world.let_go(small(x, y).0, small(x, y).1);
