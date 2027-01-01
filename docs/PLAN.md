@@ -148,7 +148,7 @@ Decided while building:
 
 Not checked: clicking the signpost with a real mouse, a laptop on battery, Windows 11, several screens.
 
-### Round 7: optimization and first GitHub release (built 2027-01-01, not published yet)
+### Round 7: optimization and first GitHub release (built 2027-01-01, published as 0.1.0)
 
 Answers (2027-01-01):
 
@@ -169,7 +169,7 @@ Decided while building:
 
 Not checked: the wheel, the signpost and the double-click with a real mouse, the smoother pace with a real mouse, a laptop on battery, a real restart, Windows 11, several screens, the Windows warning about unknown programs, and the questions shown when removing Glade by hand.
 
-Left to do: the user tries it. Then the project becomes public and version 0.1.0 is published.
+The user tried it and said it is good. The project is public and version 0.1.0 is published.
 
 ## Later ideas
 
