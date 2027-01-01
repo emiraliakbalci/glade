@@ -204,7 +204,7 @@ The user listened to every sound and said they are good.
 
 Not checked: a headset or Bluetooth speakers, changing speakers while it plays, a real call, and a locked computer.
 
-### Round 9: optimization and release (built 2027-01-02, not published yet)
+### Round 9: optimization and release (built 2027-01-02, published as 0.2.0)
 
 Answers (2027-01-02):
 
@@ -221,7 +221,7 @@ Decided while building:
 
 Not checked: the sign, the version line and the sound menu with a real mouse.
 
-Left to do: the user tries it. Then version 0.2.0 is published.
+The user tried it and said it is good. Version 0.2.0 is published.
 
 ## Later ideas
 
