@@ -612,7 +612,8 @@ fn is_on_icon() -> bool {
     unsafe {
         let mut at = POINT { x: 0, y: 0 };
         GetCursorPos(&mut at);
-        icon_list().is_some_and(|list| icon_at(list, at) != 0)
+        // The list stays there when the user hides the icons.
+        icon_list().is_some_and(|list| IsWindowVisible(list) != 0 && icon_at(list, at) != 0)
     }
 }
 
